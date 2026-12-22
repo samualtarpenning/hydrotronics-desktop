@@ -1,0 +1,484 @@
+import {
+  ActuatorDto,
+  AlertDto,
+  CalibrationRecordDto,
+  CameraConfigDto,
+  CameraStillDto,
+  CurrentReadingsDto,
+  HistoryPointDto,
+  ProfileSetpointDto,
+  SettingsMap,
+  SystemStatusDto,
+  SystemTimeDto,
+  TimerPreviewResponse,
+  TimerRuleDto,
+} from "../types/api";
+
+export const DEMO_NOW_TIMERS = new Date("2026-12-22T12:28:00-06:00");
+export const DEMO_NOW_VIDEO = new Date("2026-12-22T18:42:18-06:00");
+
+export const DEMO_SYSTEM_STATUS: SystemStatusDto = {
+  version: "1.0.0+e24cf2bf",
+  serverTimeUtc: "2026-12-22T18:28:00Z",
+  timezone: "America/Chicago",
+  uptimeSeconds: 412890,
+  activeAlertCount: 2,
+  esp8266Online: true,
+  relaysOnline: 4,
+  relaysTotal: 4,
+  timersServiceHealthy: true,
+};
+
+export const DEMO_SYSTEM_TIME: SystemTimeDto = {
+  utcNow: "2026-12-22T18:28:00Z",
+  localNow: "2026-12-22T12:28:00-06:00",
+  timezone: "America/Chicago",
+  ntpEnabled: true,
+  ntpSynced: true,
+};
+
+export const DEMO_READINGS: CurrentReadingsDto = {
+  recordedAtUtc: "2026-12-22T18:42:00Z",
+  airTempC: 22.44, // 72.4 °F
+  humidityPct: 81,
+  vpdKpa: 0.52,
+  ph: 5.9,
+  ecMsCm: null,
+  waterTempC: null,
+  airQualityRaw: 318,
+  airQualitySmoothed: 312,
+  airQualityBaseline24h: 305,
+  airQualityPercentOfBaseline: 102.3,
+  airQualityAdvisoryState: "Normal",
+};
+
+export const DEMO_ACTUATORS: ActuatorDto[] = [
+  {
+    id: "act-lights",
+    deviceId: "esp-01",
+    kind: "lights",
+    name: "Lights",
+    relayIndex: 1,
+    on: true,
+    online: true,
+    mode: "Auto",
+    source: "TimerRule",
+    reason: "Daylight window",
+    turnedOnAt: "2026-12-22T12:00:00Z",
+    override: null,
+  },
+  {
+    id: "act-pump",
+    deviceId: "esp-01",
+    kind: "pump",
+    name: "Pumps",
+    relayIndex: 2,
+    on: false,
+    online: true,
+    mode: "Auto",
+    source: "TimerRule",
+    reason: "Between pulses",
+    turnedOnAt: "2026-12-22T18:28:00Z",
+    override: null,
+  },
+  {
+    id: "act-fan",
+    deviceId: "esp-01",
+    kind: "fan",
+    name: "Fans",
+    relayIndex: 3,
+    on: true,
+    online: true,
+    mode: "Manual",
+    source: "Override",
+    reason: "Manual ON · until 12:52 PM",
+    turnedOnAt: "2026-12-22T18:10:00Z",
+    override: {
+      active: true,
+      on: true,
+      expiresAtUtc: "2026-12-22T18:52:00Z",
+      remainingSeconds: 1440,
+      reason: "Manual ON · until 12:52 PM",
+    },
+  },
+  {
+    id: "act-exhaust",
+    deviceId: "esp-01",
+    kind: "exhaust",
+    name: "Exhaust",
+    relayIndex: 4,
+    on: false,
+    online: true,
+    mode: "Manual",
+    source: "Override",
+    reason: "Manual OFF · 12 min left",
+    turnedOnAt: null,
+    override: {
+      active: true,
+      on: false,
+      expiresAtUtc: "2026-12-22T18:40:00Z",
+      remainingSeconds: 720,
+      reason: "Manual OFF · 12 min left",
+    },
+  },
+];
+
+export const DEMO_TIMER_RULES: TimerRuleDto[] = [
+  {
+    id: "rule-lights-1",
+    actuatorId: "act-lights",
+    deviceKind: "lights",
+    name: "Daylight",
+    enabled: true,
+    priority: 1,
+    mode: "Window",
+    daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+    startTime: "06:00:00",
+    endTime: "20:00:00",
+    desiredOn: true,
+    onSeconds: null,
+    offSeconds: null,
+    windowStart: null,
+    windowEnd: null,
+    followPhotoperiod: false,
+  },
+  {
+    id: "rule-pump-1",
+    actuatorId: "act-pump",
+    deviceKind: "pump",
+    name: "Day pulse",
+    enabled: true,
+    priority: 1,
+    mode: "Interval",
+    daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+    startTime: null,
+    endTime: null,
+    desiredOn: true,
+    onSeconds: 45,
+    offSeconds: 855,
+    windowStart: "06:00:00",
+    windowEnd: "20:00:00",
+    followPhotoperiod: false,
+  },
+  {
+    id: "rule-pump-2",
+    actuatorId: "act-pump",
+    deviceKind: "pump",
+    name: "Night pulse",
+    enabled: true,
+    priority: 2,
+    mode: "Interval",
+    daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+    startTime: null,
+    endTime: null,
+    desiredOn: true,
+    onSeconds: 30,
+    offSeconds: 2670,
+    windowStart: "20:00:00",
+    windowEnd: "06:00:00",
+    followPhotoperiod: false,
+  },
+  {
+    id: "rule-fan-1",
+    actuatorId: "act-fan",
+    deviceKind: "fan",
+    name: "Day circulation",
+    enabled: true,
+    priority: 1,
+    mode: "Interval",
+    daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+    startTime: null,
+    endTime: null,
+    desiredOn: true,
+    onSeconds: 300,
+    offSeconds: 1500,
+    windowStart: "06:00:00",
+    windowEnd: "20:00:00",
+    followPhotoperiod: false,
+  },
+  {
+    id: "rule-exhaust-1",
+    actuatorId: "act-exhaust",
+    deviceKind: "exhaust",
+    name: "Daytime exhaust",
+    enabled: true,
+    priority: 1,
+    mode: "Window",
+    daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+    startTime: "07:00:00",
+    endTime: "20:00:00",
+    desiredOn: true,
+    onSeconds: null,
+    offSeconds: null,
+    windowStart: null,
+    windowEnd: null,
+    followPhotoperiod: false,
+  },
+];
+
+export const DEMO_TIMER_PREVIEW: TimerPreviewResponse = {
+  date: "2026-12-22",
+  devices: [
+    {
+      deviceKind: "lights",
+      actuatorId: "act-lights",
+      segments: [
+        {
+          startSecond: 6 * 3600,
+          endSecond: 20 * 3600,
+          mode: "Window",
+          ruleId: "rule-lights-1",
+          label: "ON 06:00 – 20:00",
+        },
+      ],
+      nextChangeLabel: "OFF at 8:00 PM",
+    },
+    {
+      deviceKind: "pump",
+      actuatorId: "act-pump",
+      segments: [
+        {
+          startSecond: 0,
+          endSecond: 6 * 3600,
+          mode: "Interval",
+          ruleId: "rule-pump-2",
+          onSeconds: 30,
+          offSeconds: 2670,
+        },
+        {
+          startSecond: 6 * 3600,
+          endSecond: 20 * 3600,
+          mode: "Interval",
+          ruleId: "rule-pump-1",
+          onSeconds: 45,
+          offSeconds: 855,
+        },
+        {
+          startSecond: 20 * 3600,
+          endSecond: 24 * 3600,
+          mode: "Interval",
+          ruleId: "rule-pump-2",
+          onSeconds: 30,
+          offSeconds: 2670,
+        },
+      ],
+      nextChangeLabel: "next pulse 12:30 PM",
+    },
+    {
+      deviceKind: "fan",
+      actuatorId: "act-fan",
+      segments: [
+        {
+          startSecond: 6 * 3600,
+          endSecond: 12 * 3600 + 28 * 60,
+          mode: "Interval",
+          ruleId: "rule-fan-1",
+          onSeconds: 300,
+          offSeconds: 1500,
+        },
+        {
+          startSecond: 12 * 3600 + 28 * 60,
+          endSecond: 24 * 3600,
+          mode: "OverrideOn",
+          label: "Manual ON · until 12:52 PM",
+        },
+      ],
+      nextChangeLabel: "returns to Auto 12:52 PM",
+    },
+    {
+      deviceKind: "exhaust",
+      actuatorId: "act-exhaust",
+      segments: [
+        {
+          startSecond: 7 * 3600,
+          endSecond: 12 * 3600 + 28 * 60,
+          mode: "Window",
+          ruleId: "rule-exhaust-1",
+          label: "ON 07:00 – 20:00",
+        },
+        {
+          startSecond: 12 * 3600 + 28 * 60,
+          endSecond: 24 * 3600,
+          mode: "OverrideOff",
+          label: "Manual OFF · 12 min left",
+        },
+      ],
+      nextChangeLabel: "returns to Auto 12:40 PM",
+    },
+  ],
+};
+
+export const DEMO_CAMERA_CONFIG: CameraConfigDto = {
+  enabled: true,
+  localStreamUrl: "http://192.168.10.2:8080/api/camera/stream",
+  proxyStreamUrl: "/api/camera/stream",
+  captureLocalTimes: ["06:00", "18:00"],
+  lastCapturedAtUtc: "2026-12-23T00:00:00Z",
+  totalStills: 58,
+  streamWidth: 1280,
+  streamHeight: 720,
+  streamFps: 10,
+  mp4ExportAvailable: true,
+};
+
+function buildDemoStills(): CameraStillDto[] {
+  const stills: CameraStillDto[] = [];
+  // 14 days: Dec 9 to Dec 22 (28 slots, with Dec 13 evening missed)
+  const dayImages = [
+    "./demo/tent-day01.jpg",
+    "./demo/stage-early.jpg",
+    "./demo/stage-mid.jpg",
+    "./demo/stage-late.jpg",
+    "./demo/tent-live.jpg",
+  ];
+
+  let idx = 1;
+  for (let day = 9; day <= 22; day++) {
+    const stageImg = dayImages[Math.min(dayImages.length - 1, Math.floor(((day - 9) / 14) * dayImages.length))];
+    const dateStr = `2026-12-${String(day).padStart(2, "0")}`;
+
+    // Morning 6:00 AM CT -> 12:00Z
+    stills.push({
+      id: `still-${idx++}`,
+      capturedAtUtc: `${dateStr}T12:00:00Z`,
+      slot: "morning",
+      imageUrl: stageImg,
+      sizeBytes: 398 * 1024 + day * 1024,
+      width: 1280,
+      height: 720,
+      tempC: 21.6 + (day % 3) * 0.3,
+      humidityPct: 65 + (day % 5),
+      vpdKpa: 0.78,
+      ph: 5.8,
+      lightsOn: true,
+    });
+
+    // Evening 6:00 PM CT -> next day 00:00Z
+    const nextDayStr = `2026-12-${String(day + 1).padStart(2, "0")}`;
+    const isMissed = day === 13;
+    const isDec16 = day === 16;
+    stills.push({
+      id: `still-${idx++}`,
+      capturedAtUtc: `${nextDayStr}T00:00:00Z`,
+      slot: "evening",
+      imageUrl: isDec16 ? "./demo/stage-mid.jpg" : "./demo/stage-evening.jpg",
+      sizeBytes: isDec16 ? 412 * 1024 : 384 * 1024 + day * 1200,
+      width: 1280,
+      height: 720,
+      tempC: isDec16 ? 22.11 : 22.0 + (day % 4) * 0.2, // 71.8 °F on Dec 16
+      humidityPct: isDec16 ? 68 : 70 + (day % 6),
+      vpdKpa: 0.72,
+      ph: isDec16 ? 5.8 : 5.9,
+      lightsOn: true,
+      missed: isMissed,
+    });
+  }
+  return stills;
+}
+
+export const DEMO_STILLS: CameraStillDto[] = buildDemoStills();
+
+export const DEMO_ALERTS: AlertDto[] = [
+  {
+    id: "alert-1",
+    severity: "warning",
+    category: "crop",
+    title: "Humidity high",
+    message: "Tent humidity 81% exceeds fruiting target ceiling of 70%",
+    metric: "humidity",
+    value: 81,
+    threshold: 70,
+    unit: "%",
+    createdAtUtc: "2026-12-22T18:14:00Z",
+    acknowledgedAtUtc: null,
+  },
+  {
+    id: "alert-2",
+    severity: "warning",
+    category: "maintenance",
+    title: "pH calibration due soon",
+    message: "Atlas pH probe last calibrated 26 days ago",
+    metric: "ph",
+    value: 26,
+    threshold: 30,
+    unit: "days",
+    createdAtUtc: "2026-12-22T14:00:00Z",
+    acknowledgedAtUtc: null,
+  },
+  {
+    id: "alert-3",
+    severity: "info",
+    category: "actuator",
+    title: "Manual override expired",
+    message: "Exhaust returned to Auto schedule",
+    createdAtUtc: "2026-12-21T21:00:00Z",
+    clearedAtUtc: "2026-12-21T21:00:00Z",
+    acknowledgedAtUtc: "2026-12-21T21:05:00Z",
+  },
+];
+
+export const DEMO_HISTORY: Record<string, HistoryPointDto[]> = {
+  airTempC: Array.from({ length: 24 }, (_, i) => ({
+    timestampUtc: new Date(Date.UTC(2026, 11, 21, 19 + i, 0, 0)).toISOString(),
+    average: 20.5 + Math.sin((i / 24) * Math.PI * 2 - 1.2) * 2.1,
+  })),
+  humidityPct: Array.from({ length: 24 }, (_, i) => ({
+    timestampUtc: new Date(Date.UTC(2026, 11, 21, 19 + i, 0, 0)).toISOString(),
+    average: 66 + Math.cos((i / 24) * Math.PI * 2) * 11,
+  })),
+  vpdKpa: Array.from({ length: 24 }, (_, i) => ({
+    timestampUtc: new Date(Date.UTC(2026, 11, 21, 19 + i, 0, 0)).toISOString(),
+    average: 0.72 + Math.sin((i / 24) * Math.PI * 2) * 0.18,
+  })),
+  ph: Array.from({ length: 24 }, (_, i) => ({
+    timestampUtc: new Date(Date.UTC(2026, 11, 21, 19 + i, 0, 0)).toISOString(),
+    average: 5.85 + Math.sin(i * 0.4) * 0.1,
+  })),
+};
+
+export const DEMO_SETTINGS: SettingsMap = {
+  general: {
+    tentName: "Strawberry Tent 1",
+    temperatureUnit: "F",
+    activeStage: "Fruiting",
+    cultivar: "Day-neutral (Albion)",
+  },
+  camera: {
+    enabled: true,
+    captureMorning: "06:00",
+    captureEvening: "18:00",
+    jpegQuality: 85,
+    retentionDays: 90,
+  },
+  airQuality: {
+    smoothingWindowMinutes: 5,
+    baselineHours: 24,
+    elevatedThresholdPct: 110,
+    normalReturnPct: 107,
+    holdMinutes: 3,
+  },
+  timers: {
+    servicePort: 8081,
+    maxRulesPerDevice: 8,
+    failSafeMaxPumpSeconds: 180,
+  },
+  network: {
+    cloudflareHostname: "api.hydrotronicspro.com",
+    apiKeyStatus: "Saved",
+    localLanSubnet: "192.168.10.0/24",
+  },
+};
+
+export const DEMO_SETPOINTS: ProfileSetpointDto[] = [
+  { id: "sp-temp", metric: "airTempC", label: "Air temp", unit: "°F", active: true, target: 70.0, rangeLow: 65.0, rangeHigh: 75.0, basis: "Source" },
+  { id: "sp-hum", metric: "humidityPct", label: "Humidity", unit: "%", active: true, target: 62, rangeLow: 50, rangeHigh: 70, basis: "Source" },
+  { id: "sp-vpd", metric: "vpdKpa", label: "VPD", unit: "kPa", active: true, target: 0.8, rangeLow: 0.5, rangeHigh: 1.1, basis: "Derived" },
+  { id: "sp-ph", metric: "ph", label: "pH", unit: "pH", active: true, target: 5.8, rangeLow: 5.5, rangeHigh: 6.2, basis: "Source" },
+  { id: "sp-ec", metric: "ecMsCm", label: "EC", unit: "mS/cm", active: false, target: 1.4, rangeLow: 1.2, rangeHigh: 1.6, basis: "Adapted" },
+];
+
+export const DEMO_CALIBRATIONS: CalibrationRecordDto[] = [
+  { id: "cal-ph", sensor: "pH Probe (Atlas EZO)", lastCalibratedAtUtc: "2026-11-26T18:00:00Z", dueAtUtc: "2026-12-26T18:00:00Z", status: "due", notes: "3-point buffer (4.0, 7.0, 10.0)" },
+  { id: "cal-air", sensor: "MQ135 Air Quality", lastCalibratedAtUtc: "2026-12-15T12:00:00Z", dueAtUtc: "2027-01-15T12:00:00Z", status: "ok", notes: "Rolling 24h baseline active" },
+  { id: "cal-ec", sensor: "EC Probe", lastCalibratedAtUtc: null, dueAtUtc: null, status: "not_installed", notes: "Sensor not installed" },
+];
