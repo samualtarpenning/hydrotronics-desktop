@@ -18,6 +18,9 @@ export interface DesktopConfig {
   apiBaseUrl: string;
   signalrHubUrl: string;
   cameraStreamUrl: string;
+  displayApiBaseUrl?: string;
+  displaySignalrHubUrl?: string;
+  displayCameraStreamUrl?: string;
   hasApiKey: boolean;
   apiKey?: string;
 }
