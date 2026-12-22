@@ -664,7 +664,7 @@ export const VideoScreen: React.FC = () => {
             <span className="ter" style={{ fontSize: 12 }}>2 per day</span>
           </div>
 
-          <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 12 }}>
+          <div className="recent-stills-scroll" style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 12 }}>
             {groupedRecentStills.map((group) => (
               <div key={group.label} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 <div

@@ -174,6 +174,33 @@ export interface HistoryPointDto {
   max?: number | null;
 }
 
+export interface SystemTimeDto {
+  utcNow: string;
+  localNow?: string;
+  timezone: string;
+  ntpEnabled: boolean;
+  ntpSynced?: boolean;
+}
+
+export interface SystemDeviceDto {
+  nodeId?: string;
+  name?: string;
+  role?: "sensor" | "relay" | "camera" | string;
+  online?: boolean;
+  lastSeenUtc?: string;
+  wifiSignalDbm?: number;
+  uptimeSeconds?: number;
+  firmwareVersion?: string;
+  ipAddress?: string;
+}
+
+export interface SystemServiceDto {
+  name: string;
+  status: "running" | "degraded" | "stopped" | string;
+  lastRunUtc?: string;
+  lastError?: string | null;
+}
+
 export interface SystemStatusDto {
   version: string;
   serverTimeUtc: string;
@@ -184,14 +211,39 @@ export interface SystemStatusDto {
   relaysOnline?: number;
   relaysTotal?: number;
   timersServiceHealthy?: boolean;
-}
-
-export interface SystemTimeDto {
-  utcNow: string;
-  localNow?: string;
-  timezone: string;
-  ntpEnabled: boolean;
-  ntpSynced?: boolean;
+  overallHealth?: "ok" | "warning" | "critical" | string;
+  healthReasons?: string[];
+  serverStartedUtc?: string;
+  serverUptimeSeconds?: number;
+  hostUptimeSeconds?: number;
+  hostname?: string;
+  ipAddresses?: string[];
+  wifiSsid?: string;
+  wifiSignalDbm?: number;
+  cpuTempC?: number;
+  cpuThrottled?: boolean;
+  cpuLoadPercent?: number;
+  load1m?: number;
+  throttledFlags?: number | string;
+  underVoltage?: boolean;
+  underVoltageSinceBoot?: boolean;
+  supplyVolts?: number;
+  memoryUsedPercent?: number;
+  memoryTotalMb?: number;
+  diskFreeGb?: number;
+  diskUsedPercent?: number;
+  filesystemReadOnly?: boolean;
+  databaseSizeMb?: number;
+  hostMetricsCollectedUtc?: string;
+  hostMetricsStale?: boolean;
+  clockSynced?: boolean;
+  time?: SystemTimeDto;
+  devices?: SystemDeviceDto[];
+  services?: SystemServiceDto[];
+  lastSensorReadingUtc?: string;
+  piModel?: string;
+  osVersion?: string;
+  fanRpm?: number;
 }
 
 export interface SettingsMap {

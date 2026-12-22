@@ -23,6 +23,7 @@ import {
   DEMO_ALERTS,
   DEMO_CALIBRATIONS,
   DEMO_CAMERA_CONFIG,
+  DEMO_LATENCY_HISTORY,
   DEMO_NOW_TIMERS,
   DEMO_NOW_VIDEO,
   DEMO_READINGS,
@@ -48,6 +49,8 @@ export interface AppContextValue {
   api: HydrotronicsApiClient;
   signalRState: SignalRState;
   latencyMs: number;
+  latencyHistory: number[];
+  lastClockSyncAt: Date | null;
   serverClock: Date;
   systemStatus: SystemStatusDto;
   systemTime: SystemTimeDto | null;
@@ -120,6 +123,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     demoMode ? "Connected" : "Connecting"
   );
   const [latencyMs, setLatencyMs] = useState<number>(84);
+  const [latencyHistory, setLatencyHistory] = useState<number[]>(
+    demoMode ? DEMO_LATENCY_HISTORY : []
+  );
+  const [lastClockSyncAt, setLastClockSyncAt] = useState<Date | null>(
+    demoMode ? DEMO_NOW_TIMERS : null
+  );
 
   const [systemStatus, setSystemStatus] = useState<SystemStatusDto>(
     demoMode
@@ -187,6 +196,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!Number.isNaN(ms)) {
       clockAnchorRef.current = { serverMs: ms, perfMs: performance.now() };
       setServerClock(new Date(ms));
+      setLastClockSyncAt(new Date(ms));
     }
   };
 
@@ -205,7 +215,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       new HydrotronicsApiClient({
         baseUrl: config.apiBaseUrl,
         apiKey: config.apiKey,
-        onLatencyMs: (ms) => setLatencyMs(ms),
+        onLatencyMs: (ms) => {
+          setLatencyMs(ms);
+          setLatencyHistory((prev) => [...prev, ms].slice(-8));
+        },
       }),
     [config.apiBaseUrl, config.apiKey]
   );
@@ -381,6 +394,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     api,
     signalRState,
     latencyMs,
+    latencyHistory,
+    lastClockSyncAt,
     serverClock,
     systemStatus,
     systemTime,
