@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActuatorDto,
   AlertDto,
@@ -76,6 +76,9 @@ export interface AppContextValue {
   refreshTimers: () => Promise<void>;
   refreshCamera: () => Promise<void>;
   refreshAlerts: () => Promise<void>;
+  toastMessage: string | null;
+  showToast: (message: string) => void;
+  dismissToast: () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -169,6 +172,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [calibrations, setCalibrations] = useState<CalibrationRecordDto[]>(
     demoMode ? DEMO_CALIBRATIONS : []
   );
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current != null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToastMessage(null);
+  }, []);
+
+  const showToast = useCallback(
+    (message: string) => {
+      const text = message.trim();
+      if (!text) return;
+      if (toastTimerRef.current != null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      setToastMessage(text);
+      toastTimerRef.current = window.setTimeout(() => {
+        toastTimerRef.current = null;
+        setToastMessage(null);
+      }, 6000);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current != null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   // Monotonic server-synced clock anchor
   const clockAnchorRef = useRef<{ serverMs: number; perfMs: number }>({
@@ -460,6 +497,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     refreshTimers,
     refreshCamera,
     refreshAlerts,
+    toastMessage,
+    showToast,
+    dismissToast,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

@@ -1,11 +1,16 @@
-import React from "react";
+import React, { useState } from "react";
 import { useApp } from "../context/AppContext";
 import { ActuatorDto } from "../types/api";
 import { ExhaustIcon, FanIcon, LightsIcon, PumpIcon } from "../components/Icons";
+import { formatApiError } from "../utils/apiError";
+import { applyOptimisticActuatorOverride, replaceActuator } from "../utils/actuatorOverride";
 
 export const ControlsScreen: React.FC = () => {
-  const { demoMode, api, signalRState, actuators, setActuators, setScreen } = useApp();
+  const { demoMode, api, signalRState, actuators, setActuators, setScreen, showToast } = useApp();
   const disabled = !demoMode && signalRState === "Disconnected";
+  const [commandError, setCommandError] = useState<{ actuatorId: string; message: string } | null>(
+    null
+  );
 
   const iconFor = (kind: string) => {
     if (kind === "lights") return LightsIcon;
@@ -16,25 +21,31 @@ export const ControlsScreen: React.FC = () => {
 
   const applyOverride = async (act: ActuatorDto, mode: "Auto" | "Manual", on?: boolean, secs = 1800) => {
     if (disabled) return;
+    const previous = act;
+    setCommandError(null);
+    setActuators((prev) => replaceActuator(prev, applyOptimisticActuatorOverride(act, mode, on, secs)));
+
     if (demoMode) {
-      setActuators((prev) =>
-        prev.map((a) =>
-          a.id === act.id
-            ? {
-                ...a,
-                mode,
-                on: mode === "Manual" && on !== undefined ? on : a.on,
-                override: mode === "Manual" ? { active: true, on: on ?? a.on, remainingSeconds: secs } : null,
-              }
-            : a
-        )
-      );
       return;
     }
-    if (mode === "Auto") {
-      await api.clearActuatorOverride(act.id);
-    } else {
-      await api.setActuatorOverride(act.id, { on: on ?? !act.on, expiresInSeconds: secs });
+
+    try {
+      if (mode === "Auto") {
+        await api.clearActuatorOverride(act.id);
+      } else {
+        const updated = await api.setActuatorOverride(act.id, {
+          on: on ?? !act.on,
+          expiresInSeconds: secs,
+        });
+        if (updated) {
+          setActuators((prev) => replaceActuator(prev, updated));
+        }
+      }
+    } catch (error) {
+      setActuators((prev) => replaceActuator(prev, previous));
+      const message = formatApiError(error);
+      setCommandError({ actuatorId: act.id, message });
+      showToast(message);
     }
   };
 
@@ -70,6 +81,12 @@ export const ControlsScreen: React.FC = () => {
             {act.held && (
               <div className="badge warn" style={{ height: 30, padding: "0 10px" }}>
                 Fail-safe hold: {act.heldReason || "Interlock active"}
+              </div>
+            )}
+
+            {commandError?.actuatorId === act.id && (
+              <div className="ctrl-command-error" role="alert">
+                {commandError.message}
               </div>
             )}
 

@@ -16,6 +16,8 @@ import {
 } from "../utils/timers";
 import { HmsInput } from "../components/HmsInput";
 import { ExhaustIcon, FanIcon, LightsIcon, PumpIcon } from "../components/Icons";
+import { formatApiError } from "../utils/apiError";
+import { applyOptimisticActuatorOverride, replaceActuator } from "../utils/actuatorOverride";
 
 const DEVICE_ORDER: {
   kind: DeviceKind;
@@ -50,6 +52,7 @@ export const TimersScreen: React.FC = () => {
     setTimerRules,
     timerPreview,
     refreshTimers,
+    showToast,
   } = useApp();
 
   const isDisconnected = !demoMode && signalRState === "Disconnected";
@@ -225,35 +228,31 @@ export const TimersScreen: React.FC = () => {
 
   const handleOverrideMode = async (mode: "Auto" | "Manual", forceOn?: boolean, durationSec = 1800) => {
     if (!selectedActuator || isDisconnected) return;
+    const previous = selectedActuator;
+    setStatusMsg(null);
+    setActuators((prev) =>
+      replaceActuator(prev, applyOptimisticActuatorOverride(selectedActuator, mode, forceOn, durationSec))
+    );
     if (demoMode) {
-      setActuators((prev) =>
-        prev.map((a) =>
-          a.id === selectedActuator.id
-            ? {
-                ...a,
-                mode,
-                on: mode === "Manual" && forceOn !== undefined ? forceOn : a.on,
-                override:
-                  mode === "Manual"
-                    ? { active: true, on: forceOn ?? a.on, remainingSeconds: durationSec }
-                    : null,
-              }
-            : a
-        )
-      );
       return;
     }
     try {
       if (mode === "Auto") {
         await api.clearActuatorOverride(selectedActuator.id);
       } else {
-        await api.setActuatorOverride(selectedActuator.id, {
+        const updated = await api.setActuatorOverride(selectedActuator.id, {
           on: forceOn ?? selectedActuator.on,
           expiresInSeconds: durationSec,
         });
+        if (updated) {
+          setActuators((prev) => replaceActuator(prev, updated));
+        }
       }
-    } catch {
-      setStatusMsg("Override command failed");
+    } catch (error) {
+      setActuators((prev) => replaceActuator(prev, previous));
+      const message = formatApiError(error);
+      setStatusMsg(message);
+      showToast(message);
     }
   };
 

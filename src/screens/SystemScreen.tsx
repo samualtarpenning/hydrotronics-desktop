@@ -113,6 +113,32 @@ function KvRow({ label, value, valueClass }: { label: string; value: React.React
   );
 }
 
+function TopologyRow({
+  icon,
+  title,
+  line2,
+  line3,
+  pill,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  line2: React.ReactNode;
+  line3: React.ReactNode;
+  pill: React.ReactNode;
+}) {
+  return (
+    <div className="sys-net-row">
+      <div className="sys-tile sm">{icon}</div>
+      <div className="sys-net-copy">
+        <div className="sys-net-title">{title}</div>
+        <div className="sys-net-line">{line2}</div>
+        <div className="sys-net-line dim">{line3}</div>
+      </div>
+      {pill}
+    </div>
+  );
+}
+
 export const SystemScreen: React.FC = () => {
   const {
     signalRState,
@@ -535,86 +561,66 @@ export const SystemScreen: React.FC = () => {
           </div>
         </section>
 
-        <section className="card sys-panel">
+        <section className="card sys-panel sys-topology">
           <header className="sys-panel-head">
             <h2>Network &amp; topology</h2>
             <span className="sys-panel-meta">{lanLabel ? `LAN ${lanLabel}` : "LAN not available"}</span>
           </header>
 
-          <div className="sys-net-row">
-            <div className="sys-tile sm">
-              <CloudOutlineIcon size={16} color="#9BA6B5" />
-            </div>
-            <div className="sys-device-body">
-              <div className="sys-device-title-row">
-                <div className="sys-device-name">Remote tunnel</div>
-                <span className={`sys-pill tone-${tunnel.tone === "connected" ? "ok" : tunnel.tone === "retry" ? "warn" : "critical"}`}>
-                  {tunnel.label}
-                </span>
-              </div>
-              <div className="sys-device-sub">
+          <TopologyRow
+            icon={<CloudOutlineIcon size={16} color="#9BA6B5" />}
+            title="Remote tunnel"
+            line2={
+              <>
                 Cloudflare ·{" "}
                 <span className={tlsActive ? "tls-ok" : undefined}>
                   {tlsActive ? "TLS active" : "TLS not available"}
                 </span>
-              </div>
-              <div className="sys-device-sub dim">{endpointHost}</div>
-            </div>
-          </div>
+              </>
+            }
+            line3={endpointHost}
+            pill={
+              <span className={`sys-pill tone-${tunnel.tone === "connected" ? "ok" : tunnel.tone === "retry" ? "warn" : "critical"}`}>
+                {tunnel.label}
+              </span>
+            }
+          />
 
-          <div className="sys-net-row">
-            <div className="sys-tile sm">
-              <WifiIcon size={16} color="#9BA6B5" />
-            </div>
-            <div className="sys-device-body">
-              <div className="sys-device-title-row">
-                <div className="sys-device-name">Server Pi uplink</div>
-                {hostIp || systemStatus.wifiSsid ? (
-                  <span className="sys-pill tone-ok">CONNECTED</span>
-                ) : (
-                  <span className="sys-pill tone-none">NO STATUS</span>
-                )}
-              </div>
-              <div className="sys-device-sub">
-                {[hostIp, systemStatus.wifiSsid].filter(Boolean).join(" · ") || "Status not available"}
-              </div>
-              <div className="sys-device-sub dim">
-                {systemStatus.wifiSignalDbm != null
-                  ? `2.4 GHz station · ${systemStatus.wifiSignalDbm < 0 ? "−" : ""}${Math.abs(systemStatus.wifiSignalDbm)} dBm`
-                  : hostIp
-                    ? "Signal not available"
-                    : "Status not available"}
-              </div>
-            </div>
-          </div>
-
-          <div className="sys-net-row">
-            <div className="sys-tile sm">
-              <RouterIcon size={16} color="#9BA6B5" />
-            </div>
-            <div className="sys-device-body">
-              <div className="sys-device-title-row">
-                <div className="sys-device-name">Local controller AP</div>
-                <span className="sys-pill tone-none">ON AIR</span>
-              </div>
-              <div className="sys-device-sub">hydrotronics · 2.4 GHz · WPA2</div>
-              <div className="sys-device-sub dim">Client count not available</div>
-            </div>
-          </div>
-
-          <div className="sys-net-row">
-            <div className="sys-tile sm">
-              <MonitorIcon size={16} color="#9BA6B5" />
-            </div>
-            <div className="sys-device-body">
-              <div className="sys-device-title-row">
-                <div className="sys-device-name">Touchscreen kiosk</div>
+          <TopologyRow
+            icon={<WifiIcon size={16} color="#9BA6B5" />}
+            title="Server Pi uplink"
+            line2={[hostIp, systemStatus.wifiSsid].filter(Boolean).join(" · ") || "Status not available"}
+            line3={
+              systemStatus.wifiSignalDbm != null
+                ? `2.4 GHz station · ${systemStatus.wifiSignalDbm < 0 ? "−" : ""}${Math.abs(systemStatus.wifiSignalDbm)} dBm`
+                : hostIp
+                  ? "Signal not available"
+                  : "Status not available"
+            }
+            pill={
+              hostIp || systemStatus.wifiSsid ? (
+                <span className="sys-pill tone-ok">CONNECTED</span>
+              ) : (
                 <span className="sys-pill tone-none">NO STATUS</span>
-              </div>
-              <div className="sys-device-sub">800×480 display · local LAN</div>
-              <div className="sys-device-sub dim">Status not available</div>
-            </div>
-          </div>
+              )
+            }
+          />
+
+          <TopologyRow
+            icon={<RouterIcon size={16} color="#9BA6B5" />}
+            title="Local controller AP"
+            line2="hydrotronics · 2.4 GHz · WPA2"
+            line3="Client count not available"
+            pill={<span className="sys-pill tone-none">ON AIR</span>}
+          />
+
+          <TopologyRow
+            icon={<MonitorIcon size={16} color="#9BA6B5" />}
+            title="Touchscreen kiosk"
+            line2="800×480 display · local LAN"
+            line3="Status not available"
+            pill={<span className="sys-pill tone-none">NO STATUS</span>}
+          />
 
           <div className="sys-services">
             <div className="sys-services-label">SERVICES</div>
