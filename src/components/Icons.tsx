@@ -320,6 +320,76 @@ export const CloseIcon: React.FC<IconProps> = ({ size = 14, color = "currentColo
   </svg>
 );
 
+export const UpdateIcon: React.FC<IconProps> = ({ size = 18, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 3.5v10.5" />
+    <path d="M7.8 10l4.2 4.2 4.2-4.2" />
+    <path d="M4.5 16v2.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V16" />
+  </svg>
+);
+
+export const RelayBoardIcon: React.FC<IconProps> = ({ size = 18, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3" y="5" width="18" height="14" rx="2.5" />
+    <path d="M7 10h4M7 14h4" />
+    <circle cx="15.5" cy="10" r="1.6" />
+    <circle cx="15.5" cy="14" r="1.6" />
+  </svg>
+);
+
+export const SensorIcon: React.FC<IconProps> = ({ size = 18, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M10 13.5V5.5a2 2 0 0 1 4 0v8a4 4 0 1 1-4 0z" />
+    <path d="M12 8v7.5" />
+    <circle cx="12" cy="17" r="1.3" fill={color} stroke="none" />
+  </svg>
+);
+
+export const KioskIcon: React.FC<IconProps> = ({ size = 18, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3" y="4" width="18" height="12.5" rx="2" />
+    <path d="M9 20.5h6M12 16.5v4" />
+    <circle cx="17.5" cy="13" r="0.6" fill={color} stroke="none" />
+  </svg>
+);
+
+export const DesktopAppIcon: React.FC<IconProps> = ({ size = 18, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="2.5" y="4" width="19" height="13" rx="2" />
+    <path d="M8.5 20.5h7M12 17v3.5" />
+    <path d="M6 7.5h5" />
+  </svg>
+);
+
+export const ShieldCheckIcon: React.FC<IconProps> = ({ size = 14, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 3.5 19 6v5.5c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9V6z" />
+    <path d="M9 12l2.2 2.2L15.2 10" />
+  </svg>
+);
+
+export const PowerIcon: React.FC<IconProps> = ({ size = 12, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round">
+    <path d="M12 3.5v8" />
+    <path d="M6.6 6.8a7.5 7.5 0 1 0 10.8 0" />
+  </svg>
+);
+
+export const ArrowRightIcon: React.FC<IconProps> = ({ size = 13, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M4.5 12h15" />
+    <path d="M13.5 6l6 6-6 6" />
+  </svg>
+);
+
+export const HourglassIcon: React.FC<IconProps> = ({ size = 12, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M7 4h10M7 20h10" />
+    <path d="M8 4c0 4 3 5.5 4 8 1-2.5 4-4 4-8" />
+    <path d="M8 20c0-4 3-5.5 4-8 1 2.5 4 4 4 8" />
+  </svg>
+);
+
 export const RefreshIcon: React.FC<IconProps> = ({ size = 14, color = "currentColor" }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <path d="M20 12a8 8 0 1 1-2.2-5.5" />

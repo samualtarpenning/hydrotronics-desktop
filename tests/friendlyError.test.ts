@@ -7,6 +7,7 @@ import {
   relayOfflineError,
   TIMER_OVERLAP_MESSAGE,
   toFriendlyError,
+  toFriendlyUpdateError,
 } from "../src/utils/friendlyError";
 
 describe("toFriendlyError", () => {
@@ -129,5 +130,27 @@ describe("toFriendlyError", () => {
     expect(confirmConnectionLostError(at).code).toBe("No confirmation · connection lost");
     expect(relayOfflineError(at).message).toBe("The relay node is offline. The change wasn't applied.");
     expect(JSON.stringify(confirmTimeoutError(at))).not.toMatch(/signalr|cloudflare|esp8266/i);
+  });
+
+  it("maps UPD_* codes to friendly copy and never uses raw problem detail", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const err = new ApiError(
+      409,
+      "HTTP 409",
+      JSON.stringify({
+        code: "UPD_JOB_IN_PROGRESS",
+        detail: "Job upd-secret is still running on the relay board",
+      })
+    );
+    const friendly = toFriendlyError(err);
+    expect(friendly.code).toBe("UPD_JOB_IN_PROGRESS");
+    expect(friendly.message).toBe("An update is already running.");
+    expect(friendly.message).not.toMatch(/upd-secret|relay board/i);
+    expect(toFriendlyUpdateError("UPD_HEALTH_FAILED_ROLLED_BACK", { system: "Camera", version: "1.2.0" })).toBe(
+      "Camera didn't come back after updating. It was rolled back to v1.2.0."
+    );
+    expect(toFriendlyUpdateError("UPD_OTA_UNSUPPORTED")).toBe("Remote updates coming soon.");
+    expect(toFriendlyUpdateError("UPD_CHECKSUM_MISMATCH")).toBe("The download didn't verify. Try again.");
+    spy.mockRestore();
   });
 });

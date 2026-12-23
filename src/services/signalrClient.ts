@@ -6,7 +6,11 @@ import {
   SignalRState,
   SystemStatusDto,
   SystemTimeDto,
+  UpdateJobCompletedDto,
+  UpdateProgressDto,
+  UpdatesAvailableDto,
 } from "../types/api";
+import { normalizeUpdateProgress } from "../utils/updateNormalize";
 import {
   normalizeActuator,
   normalizeAlert,
@@ -25,6 +29,9 @@ export interface LiveHubCallbacks {
   onAlertRaised?: (alert: AlertDto) => void;
   onDeviceStatusChanged?: (device: unknown) => void;
   onTimersUpdated?: () => void;
+  onUpdateProgress?: (progress: UpdateProgressDto) => void;
+  onUpdateJobCompleted?: (event: UpdateJobCompletedDto) => void;
+  onUpdatesAvailable?: (event: UpdatesAvailableDto) => void;
   onReconnected?: () => void;
   onAuthRejected?: () => void;
   onServerError?: () => void;
@@ -106,6 +113,22 @@ export class HydrotronicsSignalRClient {
     });
     connection.on("TimersUpdated", () => {
       this.callbacks.onTimersUpdated?.();
+    });
+    const onProgress = (payload: unknown) => {
+      const progress = normalizeUpdateProgress(payload);
+      if (progress) this.callbacks.onUpdateProgress?.(progress);
+    };
+    connection.on("UpdateProgress", onProgress);
+    connection.on("UpdateJobProgress", onProgress);
+    connection.on("UpdateJobCompleted", (payload: unknown) => {
+      if (payload && typeof payload === "object") {
+        this.callbacks.onUpdateJobCompleted?.(payload as UpdateJobCompletedDto);
+      }
+    });
+    connection.on("UpdatesAvailable", (payload: unknown) => {
+      if (payload && typeof payload === "object") {
+        this.callbacks.onUpdatesAvailable?.(payload as UpdatesAvailableDto);
+      }
     });
     connection.on("LatchesUpdated", () => {
       // Desktop does not render latch rows; keep the subscription so the hub contract stays complete.
