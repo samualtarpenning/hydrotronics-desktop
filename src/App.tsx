@@ -12,7 +12,10 @@ import { SettingsScreen } from "./screens/SettingsScreen";
 import { SystemScreen } from "./screens/SystemScreen";
 
 const ActiveScreen: React.FC = () => {
-  const { screen } = useApp();
+  const { screen, configReady, demoMode } = useApp();
+  if (!demoMode && !configReady) {
+    return null;
+  }
   switch (screen) {
     case "home":
       return <HomeScreen />;

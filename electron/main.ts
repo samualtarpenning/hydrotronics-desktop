@@ -1,35 +1,59 @@
 import { app, BrowserWindow, dialog, ipcMain, session } from "electron";
 import * as fs from "fs";
 import * as path from "path";
-import * as dotenv from "dotenv";
+import { ApiProxyHandle, startApiProxy } from "./apiProxy";
+import {
+  electronEnvSearchDirs,
+  getHydrotronicsConfig,
+  loadHydrotronicsEnv,
+} from "./env";
 
 function loadEnv(): void {
-  const candidates = [
-    path.join(process.cwd(), ".env"),
-    path.join(app.getAppPath(), ".env"),
-    path.join(path.dirname(process.execPath), ".env"),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      dotenv.config({ path: candidate });
-      return;
-    }
-  }
-  dotenv.config();
+  loadHydrotronicsEnv({
+    cwd: process.cwd(),
+    extraDirs: [
+      app.getAppPath(),
+      (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath,
+      path.dirname(process.execPath),
+      ...electronEnvSearchDirs(),
+    ],
+  });
 }
 
 loadEnv();
 
-const DEFAULT_BASE_URL = "https://api.hydrotronicspro.com";
-
 function getRuntimeConfig() {
-  const apiBaseUrl = (process.env.HYDROTRONICS_API_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, "");
-  const apiKey = process.env.HYDROTRONICS_API_KEY || "";
-  const signalrHubUrl =
-    process.env.HYDROTRONICS_SIGNALR_HUB_URL || `${apiBaseUrl}/hubs/live`;
-  const cameraStreamUrl =
-    process.env.HYDROTRONICS_CAMERA_STREAM_URL || `${apiBaseUrl}/api/camera/stream`;
-  return { apiBaseUrl, apiKey, signalrHubUrl, cameraStreamUrl };
+  return getHydrotronicsConfig();
+}
+
+function pathAndSearch(rawUrl: string, fallbackPath: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const pathName = parsed.pathname || fallbackPath;
+    return `${pathName}${parsed.search}`;
+  } catch {
+    return fallbackPath;
+  }
+}
+
+let apiProxy: ApiProxyHandle | null = null;
+
+function getRendererConfig() {
+  const { apiBaseUrl, apiKey, signalrHubUrl, cameraStreamUrl } = getRuntimeConfig();
+  const proxyOrigin = apiProxy?.origin;
+  return {
+    apiBaseUrl: proxyOrigin ?? apiBaseUrl,
+    signalrHubUrl: proxyOrigin
+      ? `${proxyOrigin}${pathAndSearch(signalrHubUrl, "/hubs/live")}`
+      : signalrHubUrl,
+    cameraStreamUrl: proxyOrigin
+      ? `${proxyOrigin}${pathAndSearch(cameraStreamUrl, "/api/camera/stream")}`
+      : cameraStreamUrl,
+    displayApiBaseUrl: apiBaseUrl,
+    displaySignalrHubUrl: signalrHubUrl,
+    displayCameraStreamUrl: cameraStreamUrl,
+    hasApiKey: Boolean(apiKey),
+  };
 }
 
 function registerAuthHeaderInterceptor(): void {
@@ -37,7 +61,8 @@ function registerAuthHeaderInterceptor(): void {
   if (!apiKey) return;
 
   const origins = new Set<string>();
-  for (const raw of [apiBaseUrl, signalrHubUrl, cameraStreamUrl]) {
+  for (const raw of [apiBaseUrl, signalrHubUrl, cameraStreamUrl, apiProxy?.origin]) {
+    if (!raw) continue;
     try {
       const parsed = new URL(raw);
       origins.add(`${parsed.origin}/*`);
@@ -89,15 +114,18 @@ function createWindow(): void {
   });
 }
 
-ipcMain.handle("hydrotronics:get-config", () => {
-  const { apiBaseUrl, apiKey, signalrHubUrl, cameraStreamUrl } = getRuntimeConfig();
-  return {
-    apiBaseUrl,
-    signalrHubUrl,
-    cameraStreamUrl,
-    hasApiKey: Boolean(apiKey),
-  };
-});
+async function stopApiProxy(): Promise<void> {
+  if (!apiProxy) return;
+  const current = apiProxy;
+  apiProxy = null;
+  try {
+    await current.close();
+  } catch {
+    // Ignore shutdown errors
+  }
+}
+
+ipcMain.handle("hydrotronics:get-config", () => getRendererConfig());
 
 ipcMain.handle(
   "hydrotronics:export-mp4",
@@ -121,7 +149,8 @@ ipcMain.handle(
       const headers: Record<string, string> = {};
       if (apiKey) headers["X-Api-Key"] = apiKey;
 
-      const response = await fetch(payload.url, { headers });
+      const exportUrl = apiProxy ? apiProxy.rewriteToUpstream(payload.url) : payload.url;
+      const response = await fetch(exportUrl, { headers });
       if (!response.ok) {
         return {
           saved: false,
@@ -169,7 +198,18 @@ ipcMain.handle(
   }
 );
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  loadEnv();
+  const { apiBaseUrl, apiKey, signalrHubUrl, cameraStreamUrl } = getRuntimeConfig();
+  apiProxy = await startApiProxy({
+    apiBaseUrl,
+    apiKey,
+    signalrHubUrl,
+    cameraStreamUrl,
+    host: "127.0.0.1",
+    port: 0,
+  });
+
   registerAuthHeaderInterceptor();
   createWindow();
 
@@ -180,8 +220,13 @@ app.whenReady().then(() => {
   });
 });
 
+app.on("before-quit", () => {
+  void stopApiProxy();
+});
+
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {
+    void stopApiProxy();
     app.quit();
   }
 });

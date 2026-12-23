@@ -46,6 +46,7 @@ export interface AppContextValue {
   selectedStillId: string | null;
   setSelectedStillId: (id: string | null) => void;
   config: DesktopConfig;
+  configReady: boolean;
   api: HydrotronicsApiClient;
   signalRState: SignalRState;
   latencyMs: number;
@@ -113,11 +114,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const [config, setConfig] = useState<DesktopConfig>({
-    apiBaseUrl: "https://api.hydrotronicspro.com",
-    signalrHubUrl: "https://api.hydrotronicspro.com/hubs/live",
-    cameraStreamUrl: "https://api.hydrotronicspro.com/api/camera/stream",
-    hasApiKey: true,
+    apiBaseUrl: "",
+    signalrHubUrl: "/hubs/live",
+    cameraStreamUrl: "/api/camera/stream",
+    displayApiBaseUrl: "",
+    displaySignalrHubUrl: "/hubs/live",
+    displayCameraStreamUrl: "/api/camera/stream",
+    hasApiKey: false,
   });
+  const [configReady, setConfigReady] = useState(demoMode);
 
   const [signalRState, setSignalRState] = useState<SignalRState>(
     demoMode ? "Connected" : "Connecting"
@@ -200,14 +205,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Load config from Electron preload
+  // Load config from Electron preload or the Vite .env-backed browser endpoint
   useEffect(() => {
-    if (demoMode) return;
-    if (window.hydrotronics?.getConfig) {
-      void window.hydrotronics.getConfig().then((cfg) => {
-        setConfig(cfg);
-      });
+    if (demoMode) {
+      setConfigReady(true);
+      return;
     }
+
+    let cancelled = false;
+    const applyConfig = (cfg: DesktopConfig) => {
+      if (cancelled) return;
+      setConfig(cfg);
+      setConfigReady(true);
+    };
+
+    if (window.hydrotronics?.getConfig) {
+      void window.hydrotronics.getConfig().then(applyConfig);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    void fetch("/__hydrotronics/config")
+      .then(async (res) => {
+        if (!res.ok) throw new Error("config unavailable");
+        applyConfig((await res.json()) as DesktopConfig);
+      })
+      .catch(() => {
+        applyConfig({
+          apiBaseUrl: "",
+          signalrHubUrl: "/hubs/live",
+          cameraStreamUrl: "/api/camera/stream",
+          displayApiBaseUrl: "",
+          displaySignalrHubUrl: "/hubs/live",
+          displayCameraStreamUrl: "/api/camera/stream",
+          hasApiKey: false,
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [demoMode]);
 
   const api = useMemo(
@@ -263,7 +301,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Initial data hydration & SignalR connection (no HTTP polling for readings!)
   useEffect(() => {
-    if (demoMode) return;
+    if (demoMode || !configReady) return;
+
 
     let cancelled = false;
     const hydrate = async () => {
@@ -375,7 +414,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       cancelled = true;
       void hub.stop();
     };
-  }, [demoMode, api, config.signalrHubUrl, config.apiKey]);
+  }, [demoMode, configReady, api, config.signalrHubUrl, config.apiKey]);
 
   const activeUnackCount = useMemo(
     () => alerts.filter((a) => !a.acknowledgedAtUtc && !a.clearedAtUtc).length,
@@ -391,6 +430,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     selectedStillId,
     setSelectedStillId,
     config,
+    configReady,
     api,
     signalRState,
     latencyMs,

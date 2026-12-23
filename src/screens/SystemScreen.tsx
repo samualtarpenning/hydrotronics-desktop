@@ -139,14 +139,16 @@ export const SystemScreen: React.FC = () => {
   const staleLabel = stale ? staleMetricsLabel(systemStatus.hostMetricsCollectedUtc, serverClock) : null;
   const hostMeta = staleLabel ?? hostIp ?? "—";
 
+  const displayApiBaseUrl = config.displayApiBaseUrl || config.apiBaseUrl;
+  const displaySignalrHubUrl = config.displaySignalrHubUrl || config.signalrHubUrl;
   const endpointHost =
-    hostnameFromUrl(config.apiBaseUrl) !== "—"
-      ? hostnameFromUrl(config.apiBaseUrl)
+    hostnameFromUrl(displayApiBaseUrl) !== "—"
+      ? hostnameFromUrl(displayApiBaseUrl)
       : typeof settings.network?.cloudflareHostname === "string"
         ? settings.network.cloudflareHostname
         : "—";
-  const hubPath = hubPathFromUrl(config.signalrHubUrl);
-  const tlsActive = isHttpsUrl(config.apiBaseUrl);
+  const hubPath = hubPathFromUrl(displaySignalrHubUrl);
+  const tlsActive = isHttpsUrl(displayApiBaseUrl);
 
   const versionHero = formatVersionHero(systemStatus.version);
   const buildMeta = extractBuildMetadata(systemStatus.version);
