@@ -4,10 +4,10 @@ import {
   CameraOutlineIcon,
   ChipIcon,
   ClockIcon,
-  CloudOutlineIcon,
   CpuIcon,
   DiskIcon,
   DropletIcon,
+  GlobeIcon,
   LinkIcon,
   MemoryIcon,
   MonitorIcon,
@@ -17,12 +17,14 @@ import {
   WifiIcon,
 } from "../components/Icons";
 import {
-  connectionDotColor,
-  connectionTone,
-  signalRHubServiceLabel,
+  connectionPresentation,
+  liveUpdatesLabel,
+  liveUpdatesValue,
+  remoteAccessPill,
   systemConnectionHeroLabel,
-  tunnelStatusPill,
 } from "../utils/connectionStatus";
+import { ConnectionGlyph } from "../components/ConnectionGlyph";
+import { formatClock } from "../utils/format";
 import {
   actuatorChipLabel,
   clampPercent,
@@ -46,7 +48,6 @@ import {
   formatVersionHero,
   HealthPill,
   hostnameFromUrl,
-  hubPathFromUrl,
   isHttpsUrl,
   lanCidrFromIp,
   memoryHealthPill,
@@ -141,7 +142,8 @@ function TopologyRow({
 
 export const SystemScreen: React.FC = () => {
   const {
-    signalRState,
+    connectionStatus,
+    lastConnectedAt,
     systemStatus,
     systemTime,
     serverClock,
@@ -157,8 +159,9 @@ export const SystemScreen: React.FC = () => {
     setScreen,
   } = useApp();
 
-  const connected = signalRState === "Connected";
-  const tone = connectionTone(signalRState);
+  const connected = connectionStatus === "connected";
+  const presentation = connectionPresentation(connectionStatus);
+  const [addressDetailsOpen, setAddressDetailsOpen] = React.useState(false);
   const timezone = systemTime?.timezone ?? systemStatus.timezone ?? systemStatus.time?.timezone;
   const hostIp = systemStatus.ipAddresses?.[0];
   const stale = systemStatus.hostMetricsStale === true;
@@ -166,14 +169,12 @@ export const SystemScreen: React.FC = () => {
   const hostMeta = staleLabel ?? hostIp ?? "—";
 
   const displayApiBaseUrl = config.displayApiBaseUrl || config.apiBaseUrl;
-  const displaySignalrHubUrl = config.displaySignalrHubUrl || config.signalrHubUrl;
   const endpointHost =
     hostnameFromUrl(displayApiBaseUrl) !== "—"
       ? hostnameFromUrl(displayApiBaseUrl)
       : typeof settings.network?.cloudflareHostname === "string"
         ? settings.network.cloudflareHostname
         : "—";
-  const hubPath = hubPathFromUrl(displaySignalrHubUrl);
   const tlsActive = isHttpsUrl(displayApiBaseUrl);
 
   const versionHero = formatVersionHero(systemStatus.serverVersion || systemStatus.version);
@@ -230,7 +231,7 @@ export const SystemScreen: React.FC = () => {
     lanCidrFromIp(hostIp) ??
     (typeof settings.network?.localLanSubnet === "string" ? settings.network.localLanSubnet : null);
 
-  const tunnel = tunnelStatusPill(signalRState);
+  const remoteAccess = remoteAccessPill(connectionStatus);
   const services = systemStatus.services ?? [];
 
   const cpuBarFill =
@@ -247,21 +248,23 @@ export const SystemScreen: React.FC = () => {
           <header className="sys-card-head">
             <LinkIcon size={16} color="#7A8596" />
             <span>CONNECTION</span>
-            <span className="sys-card-meta">Remote · Cloudflare</span>
+            <span className="sys-card-meta">Remote</span>
           </header>
           <div className="sys-hero-row">
-            <span
-              className="sys-hero-dot"
-              style={{
-                background: connectionDotColor(signalRState),
-                boxShadow: `0 0 0 3px ${connectionDotColor(signalRState)}47`,
-              }}
-            />
-            <div className={`sys-hero-title tone-${tone}`}>{systemConnectionHeroLabel(signalRState)}</div>
+            <ConnectionGlyph presentation={presentation} size={18} spinning />
+            <div
+              className={`sys-hero-title tone-${
+                presentation.tone === "ok" ? "connected" : presentation.tone === "retry" ? "retry" : "offline"
+              }`}
+            >
+              {systemConnectionHeroLabel(connectionStatus)}
+            </div>
           </div>
           {!connected && <div className="sys-last-known">Last known</div>}
-          <KvRow label="Live hub" value={hubPath} />
-          <KvRow label="Endpoint" value={endpointHost} />
+          <KvRow label="Live updates" value={liveUpdatesValue(connectionStatus)} />
+          {!connected && lastConnectedAt && (
+            <KvRow label="Last connected" value={formatClock(lastConnectedAt)} />
+          )}
           <div className="sys-kv">
             <span className="sys-kv-label">Latency</span>
             <span className="sys-latency-value">
@@ -272,6 +275,14 @@ export const SystemScreen: React.FC = () => {
               </span>
             </span>
           </div>
+          <button
+            type="button"
+            className="sys-details-toggle"
+            onClick={() => setAddressDetailsOpen((v) => !v)}
+          >
+            Details ›
+          </button>
+          {addressDetailsOpen && <KvRow label="Server address" value={endpointHost} />}
         </section>
 
         <section className="card sys-card">
@@ -569,20 +580,17 @@ export const SystemScreen: React.FC = () => {
 
           <div className="sys-net-rows">
           <TopologyRow
-            icon={<CloudOutlineIcon size={16} color="#9BA6B5" />}
-            title="Remote tunnel"
+            icon={<GlobeIcon size={16} color="#9BA6B5" />}
+            title="Remote access"
             line2={
-              <>
-                Cloudflare ·{" "}
-                <span className={tlsActive ? "tls-ok" : undefined}>
-                  {tlsActive ? "TLS active" : "TLS not available"}
-                </span>
-              </>
+              <span className={tlsActive ? "tls-ok" : undefined}>
+                {tlsActive ? "Secure connection · TLS active" : "Secure connection · TLS not available"}
+              </span>
             }
-            line3={endpointHost}
+            line3={addressDetailsOpen ? endpointHost : ""}
             pill={
-              <span className={`sys-pill tone-${tunnel.tone === "connected" ? "ok" : tunnel.tone === "retry" ? "warn" : "critical"}`}>
-                {tunnel.label}
+              <span className={`sys-pill tone-${remoteAccess.tone === "connected" ? "ok" : remoteAccess.tone === "retry" ? "warn" : "critical"}`}>
+                {remoteAccess.label}
               </span>
             }
           />
@@ -659,10 +667,14 @@ export const SystemScreen: React.FC = () => {
               <span className="sys-service">
                 <span
                   className={`sys-svc-dot ${
-                    signalRState === "Connected" ? "hub" : tone === "retry" ? "warn" : "critical"
+                    connectionStatus === "connected"
+                      ? "live"
+                      : connectionStatus === "connecting" || connectionStatus === "reconnecting"
+                        ? "warn"
+                        : "critical"
                   }`}
                 />
-                SignalR hub · {signalRHubServiceLabel(signalRState)}
+                Live updates · {liveUpdatesLabel(connectionStatus)}
               </span>
             </div>
           </div>

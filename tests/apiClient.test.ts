@@ -8,6 +8,7 @@ describe("HydrotronicsApiClient", () => {
       status: 200,
       headers: new Headers({ "content-type": "application/json" }),
       json: async () => [],
+      text: async () => "[]",
     });
 
     const client = new HydrotronicsApiClient({

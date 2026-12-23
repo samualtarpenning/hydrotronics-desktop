@@ -17,14 +17,16 @@ import {
   TimerPreviewResponse,
   TimerRuleDto,
 } from "../types/api";
-import { HydrotronicsApiClient } from "../services/apiClient";
+import { ApiRequestOutcome, HydrotronicsApiClient } from "../services/apiClient";
 import { HydrotronicsSignalRClient } from "../services/signalrClient";
 import {
   DEMO_ACTUATORS,
   DEMO_ALERTS,
   DEMO_CALIBRATIONS,
   DEMO_CAMERA_CONFIG,
+  DEMO_LAST_CONNECTED,
   DEMO_LATENCY_HISTORY,
+  DEMO_NOW_CONTROLS,
   DEMO_NOW_TIMERS,
   DEMO_NOW_VIDEO,
   DEMO_READINGS,
@@ -39,6 +41,20 @@ import {
 import { toIsoDate } from "../utils/format";
 import { applyDashboardMetrics, mergeReadings } from "../utils/readingsNormalize";
 import { sortActuatorsByRelayIndex } from "../utils/actuators";
+import {
+  ConnectionStatus,
+  deriveConnectionStatus,
+  HttpFailureKind,
+  shouldShowConnectionBanner,
+} from "../utils/connectionStatus";
+
+export type DemoConnectionMode =
+  | "connected"
+  | "unreachable"
+  | "auth"
+  | "offline"
+  | "reconnecting"
+  | "connecting";
 
 export interface AppContextValue {
   demoMode: boolean;
@@ -52,6 +68,7 @@ export interface AppContextValue {
   configReady: boolean;
   api: HydrotronicsApiClient;
   signalRState: SignalRState;
+  liveState: SignalRState;
   latencyMs: number;
   latencyHistory: number[];
   lastClockSyncAt: Date | null;
@@ -83,14 +100,54 @@ export interface AppContextValue {
   toastMessage: string | null;
   showToast: (message: string) => void;
   dismissToast: () => void;
+  connectionStatus: ConnectionStatus;
+  bannerVisible: boolean;
+  controlsPaused: boolean;
+  lastHttpStatus: number | null;
+  lastHttpFailureKind: HttpFailureKind | null;
+  lastHttpFailureAt: Date | null;
+  lastConnectedAt: Date | null;
+  lastUpdateAt: Date | null;
+  retryAttempts: number;
+  nextRetryAt: Date | null;
+  retrying: boolean;
+  retryNow: () => Promise<void>;
+  demoConnection: DemoConnectionMode;
+  demoPopoverOpen: boolean;
+  demoDetailsOpen: boolean;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
+
+const DEMO_SHOT_ALERTS: AlertDto[] = [
+  ...DEMO_ALERTS,
+  {
+    id: "alert-shot-3",
+    severity: "warning",
+    category: "crop",
+    title: "VPD below fruiting target",
+    message: "VPD is under the fruiting floor",
+    createdAtUtc: "2026-12-22T18:20:00Z",
+    acknowledgedAtUtc: null,
+  },
+  {
+    id: "alert-shot-4",
+    severity: "info",
+    category: "camera",
+    title: "Evening still pending",
+    message: "The evening still has not been stored yet",
+    createdAtUtc: "2026-12-22T18:05:00Z",
+    acknowledgedAtUtc: null,
+  },
+];
 
 function parseInitialParams(): {
   demo: boolean;
   screen: ScreenId;
   videoSubTab: "live" | "timelapse";
+  conn: DemoConnectionMode;
+  popover: boolean;
+  details: boolean;
 } {
   const params = new URLSearchParams(window.location.search);
   const demo = params.get("demo") === "1";
@@ -107,12 +164,36 @@ function parseInitialParams(): {
   ];
   const screen: ScreenId = rawScreen && validScreens.includes(rawScreen) ? rawScreen : "timers";
   const videoSubTab = params.get("sub") === "timelapse" ? "timelapse" : "live";
-  return { demo, screen, videoSubTab };
+  const rawConn = params.get("conn");
+  const conn: DemoConnectionMode =
+    rawConn === "unreachable" ||
+    rawConn === "auth" ||
+    rawConn === "offline" ||
+    rawConn === "reconnecting" ||
+    rawConn === "connecting"
+      ? rawConn
+      : "connected";
+  return {
+    demo,
+    screen,
+    videoSubTab,
+    conn,
+    popover: params.get("popover") === "1",
+    details: params.get("details") === "1",
+  };
+}
+
+function demoLiveState(conn: DemoConnectionMode): SignalRState {
+  if (conn === "connecting") return "Connecting";
+  if (conn === "reconnecting") return "Reconnecting";
+  if (conn === "offline" || conn === "unreachable" || conn === "auth") return "Disconnected";
+  return "Connected";
 }
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const init = useMemo(parseInitialParams, []);
   const demoMode = init.demo;
+  const demoShot = demoMode && init.screen === "controls";
 
   const [screen, setScreen] = useState<ScreenId>(init.screen);
   const [videoSubTab, setVideoSubTab] = useState<"live" | "timelapse">(init.videoSubTab);
@@ -132,19 +213,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [configReady, setConfigReady] = useState(demoMode);
 
   const [signalRState, setSignalRState] = useState<SignalRState>(
-    demoMode ? "Connected" : "Connecting"
+    demoMode ? demoLiveState(init.conn) : "Connecting"
   );
-  const [latencyMs, setLatencyMs] = useState<number>(84);
+  const [latencyMs, setLatencyMs] = useState<number>(demoShot ? 50 : 84);
   const [latencyHistory, setLatencyHistory] = useState<number[]>(
-    demoMode ? DEMO_LATENCY_HISTORY : []
+    demoMode ? (demoShot ? [42, 48, 51, 47, 53, 49, 50, 50] : DEMO_LATENCY_HISTORY) : []
   );
   const [lastClockSyncAt, setLastClockSyncAt] = useState<Date | null>(
-    demoMode ? DEMO_NOW_TIMERS : null
+    demoMode ? (demoShot ? DEMO_NOW_CONTROLS : DEMO_NOW_TIMERS) : null
   );
+
+  const [lastHttpStatus, setLastHttpStatus] = useState<number | null>(
+    demoMode && init.conn === "unreachable" ? 502 : demoMode && init.conn === "auth" ? 401 : null
+  );
+  const [lastHttpFailureKind, setLastHttpFailureKind] = useState<HttpFailureKind | null>(
+    demoMode && (init.conn === "unreachable" || init.conn === "auth") ? "http" : null
+  );
+  const [lastHttpFailureAt, setLastHttpFailureAt] = useState<Date | null>(
+    demoMode && (init.conn === "unreachable" || init.conn === "auth") ? DEMO_NOW_CONTROLS : null
+  );
+  const [lastConnectedAt, setLastConnectedAt] = useState<Date | null>(
+    demoMode ? (demoShot || init.conn !== "connected" ? DEMO_LAST_CONNECTED : DEMO_NOW_TIMERS) : null
+  );
+  const [lastUpdateAt, setLastUpdateAt] = useState<Date | null>(
+    demoMode ? (init.conn === "connected" ? (demoShot ? DEMO_NOW_CONTROLS : DEMO_NOW_TIMERS) : DEMO_LAST_CONNECTED) : null
+  );
+  const [liveAuthRejected, setLiveAuthRejected] = useState(demoMode && init.conn === "auth");
+  const [liveServerError, setLiveServerError] = useState(false);
+  const [navigatorOnline, setNavigatorOnline] = useState(
+    typeof navigator === "undefined" ? true : navigator.onLine
+  );
+  const [notConnectedSince, setNotConnectedSince] = useState<number | null>(
+    demoMode && init.conn !== "connected" ? Date.now() - 15_000 : demoMode ? null : Date.now()
+  );
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [retryAttempts, setRetryAttempts] = useState(
+    demoMode && init.conn === "unreachable" ? 3 : 0
+  );
+  const [nextRetryAt, setNextRetryAt] = useState<Date | null>(
+    demoMode && init.conn === "unreachable" ? new Date(Date.now() + 8_000) : null
+  );
+  const [retrying, setRetrying] = useState(false);
 
   const [systemStatus, setSystemStatus] = useState<SystemStatusDto>(
     demoMode
-      ? DEMO_SYSTEM_STATUS
+      ? demoShot
+        ? { ...DEMO_SYSTEM_STATUS, version: "4.5.1", serverVersion: "4.5.1" }
+        : DEMO_SYSTEM_STATUS
       : { version: "", serverTimeUtc: new Date().toISOString() }
   );
   const [systemTime, setSystemTime] = useState<SystemTimeDto | null>(
@@ -169,7 +284,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [stills, setStills] = useState<CameraStillDto[]>(
     demoMode ? DEMO_STILLS : []
   );
-  const [alerts, setAlerts] = useState<AlertDto[]>(demoMode ? DEMO_ALERTS : []);
+  const [alerts, setAlerts] = useState<AlertDto[]>(
+    demoMode ? (demoShot ? DEMO_SHOT_ALERTS : DEMO_ALERTS) : []
+  );
   const [settings, setSettings] = useState<SettingsMap>(demoMode ? DEMO_SETTINGS : {});
   const [setpoints, setSetpoints] = useState<ProfileSetpointDto[]>(
     demoMode ? DEMO_SETPOINTS : []
@@ -179,6 +296,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const hubRef = useRef<HydrotronicsSignalRClient | null>(null);
+  const hydrateRef = useRef<(() => Promise<void>) | null>(null);
 
   const dismissToast = useCallback(() => {
     if (toastTimerRef.current != null) {
@@ -212,22 +331,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, []);
 
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const onOnline = () => setNavigatorOnline(true);
+    const onOffline = () => setNavigatorOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
+
+  const markConnected = useCallback((at = new Date()) => {
+    setLastConnectedAt(at);
+    setLastUpdateAt(at);
+    setNotConnectedSince(null);
+    setLiveAuthRejected(false);
+    setLiveServerError(false);
+    setRetryAttempts(0);
+    setNextRetryAt(null);
+  }, []);
+
+  const applyHttpOutcome = useCallback((outcome: ApiRequestOutcome) => {
+    if (outcome.ok) {
+      setLastHttpStatus(null);
+      setLastHttpFailureKind(null);
+      setLastHttpFailureAt(null);
+      setLastUpdateAt(new Date());
+      setLastConnectedAt(new Date());
+      return;
+    }
+    setLastHttpStatus(outcome.status);
+    setLastHttpFailureKind(outcome.kind);
+    setLastHttpFailureAt(new Date());
+  }, []);
+
   // Monotonic server-synced clock anchor
   const clockAnchorRef = useRef<{ serverMs: number; perfMs: number }>({
     serverMs: Date.now(),
     perfMs: performance.now(),
   });
-  const [serverClock, setServerClock] = useState<Date>(
-    demoMode
-      ? init.screen === "video"
-        ? DEMO_NOW_VIDEO
-        : DEMO_NOW_TIMERS
-      : new Date()
-  );
+  const demoClock =
+    init.screen === "video" ? DEMO_NOW_VIDEO : demoShot ? DEMO_NOW_CONTROLS : DEMO_NOW_TIMERS;
+  const [serverClock, setServerClock] = useState<Date>(demoMode ? demoClock : new Date());
 
   useEffect(() => {
     if (demoMode) {
-      setServerClock(screen === "video" ? DEMO_NOW_VIDEO : DEMO_NOW_TIMERS);
+      setServerClock(screen === "video" ? DEMO_NOW_VIDEO : demoShot ? DEMO_NOW_CONTROLS : DEMO_NOW_TIMERS);
       return;
     }
     const id = window.setInterval(() => {
@@ -235,7 +390,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setServerClock(new Date(clockAnchorRef.current.serverMs + elapsed));
     }, 1000);
     return () => window.clearInterval(id);
-  }, [demoMode, screen]);
+  }, [demoMode, screen, demoShot]);
 
   const syncClock = (isoUtc: string | undefined) => {
     if (!isoUtc || demoMode) return;
@@ -299,8 +454,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setLatencyMs(ms);
           setLatencyHistory((prev) => [...prev, ms].slice(-8));
         },
+        onRequestOutcome: applyHttpOutcome,
       }),
-    [config.apiBaseUrl, config.apiKey]
+    [config.apiBaseUrl, config.apiKey, applyHttpOutcome]
   );
 
   const refreshTimers = async () => {
@@ -341,10 +497,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Initial data hydration & SignalR connection (no HTTP polling for readings!)
+  // Initial data hydration & live connection (no HTTP polling for readings!)
   useEffect(() => {
     if (demoMode || !configReady) return;
-
 
     let cancelled = false;
     const hydrate = async () => {
@@ -427,18 +582,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (setpointsRes.status === "fulfilled") setSetpoints(setpointsRes.value);
         if (calRes.status === "fulfilled") setCalibrations(calRes.value);
       } catch {
-        // SignalR state reflects connectivity
+        // Live state reflects connectivity
       }
     };
 
+    hydrateRef.current = hydrate;
     void hydrate();
 
     const hub = new HydrotronicsSignalRClient(config.signalrHubUrl, config.apiKey, {
       onStateChange: (state) => {
-        if (!cancelled) setSignalRState(state);
+        if (cancelled) return;
+        setSignalRState(state);
+        if (state === "Connected") {
+          markConnected();
+        } else {
+          setNotConnectedSince((prev) => prev ?? Date.now());
+        }
+      },
+      onAuthRejected: () => {
+        if (!cancelled) setLiveAuthRejected(true);
+      },
+      onServerError: () => {
+        if (!cancelled) setLiveServerError(true);
+      },
+      onRetryScheduled: ({ attempts, nextRetryInMs }) => {
+        if (cancelled) return;
+        setRetryAttempts(attempts);
+        setNextRetryAt(new Date(Date.now() + nextRetryInMs));
       },
       onReadingsReceived: (payload) => {
-        if (!cancelled) setReadings((prev) => mergeReadings(prev, payload));
+        if (cancelled) return;
+        setReadings((prev) => mergeReadings(prev, payload));
+        setLastUpdateAt(new Date());
       },
       onActuatorStateChanged: (updated) => {
         if (cancelled) return;
@@ -451,6 +626,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           copy[idx] = updated;
           return sortActuatorsByRelayIndex(copy);
         });
+        setLastUpdateAt(new Date());
       },
       onAlertRaised: (alert) => {
         if (cancelled) return;
@@ -496,13 +672,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       },
     });
 
+    hubRef.current = hub;
     void hub.start();
 
     return () => {
       cancelled = true;
+      hubRef.current = null;
+      hydrateRef.current = null;
       void hub.stop();
     };
-  }, [demoMode, configReady, api, config.signalrHubUrl, config.apiKey]);
+  }, [demoMode, configReady, api, config.signalrHubUrl, config.apiKey, markConnected]);
+
+  const retryNow = useCallback(async () => {
+    if (retrying) return;
+    setRetrying(true);
+    try {
+      if (demoMode) {
+        await new Promise((resolve) => window.setTimeout(resolve, 400));
+        return;
+      }
+      if (hubRef.current) {
+        await hubRef.current.restart();
+      }
+      if (hydrateRef.current) {
+        await hydrateRef.current();
+      } else {
+        await api.getSystemStatus();
+      }
+    } catch {
+      // Pill state reflects the result
+    } finally {
+      setRetrying(false);
+    }
+  }, [api, demoMode, retrying]);
+
+  const notConnectedForMs =
+    signalRState === "Connected" || notConnectedSince == null ? 0 : Math.max(0, nowMs - notConnectedSince);
+
+  const connectionStatus = deriveConnectionStatus({
+    liveState: signalRState,
+    lastHttpStatus,
+    lastHttpFailureKind,
+    liveAuthRejected,
+    liveServerError,
+    navigatorOnline: demoMode && init.conn === "offline" ? false : navigatorOnline,
+    notConnectedForMs:
+      demoMode && (init.conn === "offline" || init.conn === "unreachable" || init.conn === "auth")
+        ? Math.max(notConnectedForMs, 15_000)
+        : notConnectedForMs,
+  });
+
+  const bannerVisible = shouldShowConnectionBanner(
+    connectionStatus,
+    demoMode && (init.conn === "offline" || init.conn === "unreachable" || init.conn === "auth")
+      ? 15_000
+      : notConnectedForMs
+  );
+  const controlsPaused = bannerVisible;
 
   const activeUnackCount = useMemo(
     () => alerts.filter((a) => !a.acknowledgedAtUtc && !a.clearedAtUtc).length,
@@ -521,6 +747,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     configReady,
     api,
     signalRState,
+    liveState: signalRState,
     latencyMs,
     latencyHistory,
     lastClockSyncAt,
@@ -552,6 +779,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     toastMessage,
     showToast,
     dismissToast,
+    connectionStatus,
+    bannerVisible,
+    controlsPaused,
+    lastHttpStatus,
+    lastHttpFailureKind,
+    lastHttpFailureAt,
+    lastConnectedAt,
+    lastUpdateAt,
+    retryAttempts,
+    nextRetryAt,
+    retrying,
+    retryNow,
+    demoConnection: init.conn,
+    demoPopoverOpen: init.popover,
+    demoDetailsOpen: init.details,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

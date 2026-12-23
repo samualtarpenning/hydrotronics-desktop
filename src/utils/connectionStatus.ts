@@ -1,110 +1,228 @@
 import { SignalRState } from "../types/api";
 
-export type ConnectionTone = "connected" | "retry" | "offline";
+export type ConnectionStatus =
+  | "connected"
+  | "connecting"
+  | "reconnecting"
+  | "offline"
+  | "authRejected"
+  | "serverUnreachable";
 
-export interface SidebarFooterPresentation {
-  tone: ConnectionTone;
-  dotColor: "#22C55E" | "#F59E0B" | "#EF4444";
-  label: string;
-  tag: "LIVE" | "RETRY" | "WAIT" | "OFFLINE";
-  detail: string;
-  latencyLabel: string;
-  compactLabel: boolean;
+export type HttpFailureKind = "http" | "network" | "timeout";
+
+export const CONNECTION_HYSTERESIS_MS = 10_000;
+
+export interface ConnectionSnapshot {
+  liveState: SignalRState;
+  lastHttpStatus: number | null;
+  lastHttpFailureKind: HttpFailureKind | null;
+  liveAuthRejected: boolean;
+  liveServerError: boolean;
+  navigatorOnline: boolean;
+  notConnectedForMs: number;
 }
 
-export function connectionTone(state: SignalRState): ConnectionTone {
-  if (state === "Connected") return "connected";
-  if (state === "Connecting" || state === "Reconnecting") return "retry";
-  return "offline";
+export interface ConnectionPresentation {
+  status: ConnectionStatus;
+  pillLabel: string;
+  popoverTitle: string;
+  glyph: "check" | "sync" | "offline" | "lock" | "alert";
+  tone: "ok" | "retry" | "bad";
+  glyphColor: string;
+  labelColor: string;
 }
 
-export function connectionDotColor(state: SignalRState): SidebarFooterPresentation["dotColor"] {
-  const tone = connectionTone(state);
-  if (tone === "connected") return "#22C55E";
-  if (tone === "retry") return "#F59E0B";
-  return "#EF4444";
-}
-
-/**
- * Sidebar footer copy. Connected keeps the full "SignalR · Connected" label.
- * Reconnecting / Connecting / Disconnected drop the "SignalR · " prefix so the
- * right-side RETRY / WAIT / OFFLINE tag has room inside the 248 px rail.
- */
-export function sidebarFooterPresentation(
-  state: SignalRState,
-  latencyMs: number | null | undefined
-): SidebarFooterPresentation {
-  const live = state === "Connected";
-  const latencyLabel =
-    live && latencyMs != null && Number.isFinite(latencyMs) ? `${Math.round(latencyMs)} ms` : "— ms";
-
-  if (state === "Connected") {
-    return {
-      tone: "connected",
-      dotColor: "#22C55E",
-      label: "SignalR · Connected",
-      tag: "LIVE",
-      detail: "Live updates flowing",
-      latencyLabel,
-      compactLabel: false,
-    };
+export function deriveConnectionStatus(snapshot: ConnectionSnapshot): ConnectionStatus {
+  if (
+    snapshot.lastHttpStatus === 401 ||
+    snapshot.lastHttpStatus === 403 ||
+    snapshot.liveAuthRejected
+  ) {
+    return "authRejected";
   }
 
-  if (state === "Reconnecting") {
-    return {
-      tone: "retry",
-      dotColor: "#F59E0B",
-      label: "Reconnecting…",
-      tag: "RETRY",
-      detail: "Live updates paused · retrying",
-      latencyLabel: "— ms",
-      compactLabel: true,
-    };
+  const serverHttp =
+    snapshot.lastHttpStatus === 500 ||
+    snapshot.lastHttpStatus === 502 ||
+    snapshot.lastHttpStatus === 503 ||
+    snapshot.lastHttpStatus === 504;
+  if (
+    serverHttp ||
+    snapshot.lastHttpFailureKind === "timeout" ||
+    snapshot.liveServerError ||
+    (snapshot.lastHttpFailureKind === "network" && snapshot.navigatorOnline)
+  ) {
+    return "serverUnreachable";
   }
 
-  if (state === "Connecting") {
-    return {
-      tone: "retry",
-      dotColor: "#F59E0B",
-      label: "Connecting…",
-      tag: "WAIT",
-      detail: "Opening live connection",
-      latencyLabel: "— ms",
-      compactLabel: true,
-    };
+  if (
+    !snapshot.navigatorOnline ||
+    snapshot.liveState === "Disconnected" ||
+    (snapshot.liveState !== "Connected" && snapshot.notConnectedForMs > CONNECTION_HYSTERESIS_MS)
+  ) {
+    return "offline";
   }
 
-  return {
-    tone: "offline",
-    dotColor: "#EF4444",
-    label: "Disconnected",
-    tag: "OFFLINE",
-    detail: "Live updates stopped",
-    latencyLabel: "— ms",
-    compactLabel: true,
-  };
+  if (snapshot.liveState === "Reconnecting") return "reconnecting";
+  if (snapshot.liveState === "Connecting") return "connecting";
+  return "connected";
 }
 
-/** System page Connection hero. Connected keeps the SignalR prefix. */
-export function systemConnectionHeroLabel(state: SignalRState): string {
-  if (state === "Connected") return "SignalR Connected";
-  if (state === "Reconnecting") return "Reconnecting…";
-  if (state === "Connecting") return "Connecting…";
+export function shouldShowConnectionBanner(
+  status: ConnectionStatus,
+  notConnectedForMs: number
+): boolean {
+  if (status === "authRejected" || status === "serverUnreachable") return true;
+  if (status === "offline" && notConnectedForMs >= CONNECTION_HYSTERESIS_MS) return true;
+  return false;
+}
+
+export function connectionPresentation(status: ConnectionStatus): ConnectionPresentation {
+  switch (status) {
+    case "connected":
+      return {
+        status,
+        pillLabel: "Connected",
+        popoverTitle: "Connected",
+        glyph: "check",
+        tone: "ok",
+        glyphColor: "#30D158",
+        labelColor: "#F5F7FA",
+      };
+    case "connecting":
+      return {
+        status,
+        pillLabel: "Connecting…",
+        popoverTitle: "Connecting…",
+        glyph: "sync",
+        tone: "retry",
+        glyphColor: "#FF9F0A",
+        labelColor: "#FFB84D",
+      };
+    case "reconnecting":
+      return {
+        status,
+        pillLabel: "Reconnecting…",
+        popoverTitle: "Reconnecting…",
+        glyph: "sync",
+        tone: "retry",
+        glyphColor: "#FF9F0A",
+        labelColor: "#FFB84D",
+      };
+    case "offline":
+      return {
+        status,
+        pillLabel: "Offline",
+        popoverTitle: "Offline",
+        glyph: "offline",
+        tone: "bad",
+        glyphColor: "#FF453A",
+        labelColor: "#FF7A72",
+      };
+    case "authRejected":
+      return {
+        status,
+        pillLabel: "Sign-in rejected",
+        popoverTitle: "Sign-in rejected",
+        glyph: "lock",
+        tone: "bad",
+        glyphColor: "#FF453A",
+        labelColor: "#FF7A72",
+      };
+    case "serverUnreachable":
+      return {
+        status,
+        pillLabel: "Server unreachable",
+        popoverTitle: "Server unreachable",
+        glyph: "alert",
+        tone: "bad",
+        glyphColor: "#FF453A",
+        labelColor: "#FF7A72",
+      };
+  }
+}
+
+export function connectionExplanation(
+  status: ConnectionStatus,
+  lastKnownLabel: string | null
+): string {
+  const lastKnown = lastKnownLabel
+    ? `Showing last known values from ${lastKnownLabel}.`
+    : "No data received yet.";
+
+  switch (status) {
+    case "connected":
+      return "Live updates are flowing from the grow server.";
+    case "connecting":
+      return "Connecting to the grow server…";
+    case "reconnecting":
+      return lastKnownLabel
+        ? `Lost the live connection to the grow server. Retrying automatically. ${lastKnown}`
+        : "Lost the live connection to the grow server. Retrying automatically. No data received yet.";
+    case "offline":
+      return lastKnownLabel ? `No connection. ${lastKnown}` : "No connection. No data received yet.";
+    case "authRejected":
+      return "The server rejected this app's key. Check the API key in Settings.";
+    case "serverUnreachable":
+      return lastKnownLabel
+        ? `Couldn't reach the grow server. It may be restarting. ${lastKnown}`
+        : "Couldn't reach the grow server. It may be restarting. No data received yet.";
+  }
+}
+
+export function bannerCopy(
+  status: ConnectionStatus,
+  lastKnownLabel: string | null
+): { title: string; message: string } | null {
+  const lastKnown = lastKnownLabel ?? "—";
+  if (status === "offline") {
+    return { title: "Offline", message: `Controls paused · last known ${lastKnown}` };
+  }
+  if (status === "authRejected") {
+    return { title: "Sign-in rejected", message: "Check the API key in Settings · Controls paused" };
+  }
+  if (status === "serverUnreachable") {
+    return { title: "Server unreachable", message: `Controls paused · last known ${lastKnown}` };
+  }
+  return null;
+}
+
+export function disabledControlTooltip(status: ConnectionStatus): string {
+  if (status === "authRejected") return "Unavailable while sign-in is rejected";
+  if (status === "offline") return "Unavailable while the app is offline";
+  return "Unavailable while the server is unreachable";
+}
+
+export function liveUpdatesValue(status: ConnectionStatus): "Flowing" | "Paused" | "Stopped" {
+  if (status === "connected") return "Flowing";
+  if (status === "connecting" || status === "reconnecting") return "Paused";
+  return "Stopped";
+}
+
+export function liveUpdatesLabel(status: ConnectionStatus): string {
+  if (status === "connected") return "Connected";
+  if (status === "reconnecting") return "Reconnecting…";
+  if (status === "connecting") return "Connecting…";
   return "Disconnected";
 }
 
-export function tunnelStatusPill(state: SignalRState): {
+export function remoteAccessPill(status: ConnectionStatus): {
   label: "ACTIVE" | "PAUSED" | "OFFLINE";
-  tone: ConnectionTone;
+  tone: "connected" | "retry" | "offline";
 } {
-  if (state === "Connected") return { label: "ACTIVE", tone: "connected" };
-  if (state === "Connecting" || state === "Reconnecting") return { label: "PAUSED", tone: "retry" };
+  if (status === "connected") return { label: "ACTIVE", tone: "connected" };
+  if (status === "connecting" || status === "reconnecting") return { label: "PAUSED", tone: "retry" };
   return { label: "OFFLINE", tone: "offline" };
 }
 
-export function signalRHubServiceLabel(state: SignalRState): string {
-  if (state === "Connected") return "Connected";
-  if (state === "Reconnecting") return "Reconnecting…";
-  if (state === "Connecting") return "Connecting…";
-  return "Disconnected";
+export function systemConnectionHeroLabel(status: ConnectionStatus): string {
+  return connectionPresentation(status).pillLabel;
+}
+
+export function announcementForStatus(status: ConnectionStatus, bannerVisible: boolean): string {
+  const label = connectionPresentation(status).pillLabel;
+  if (bannerVisible && (status === "offline" || status === "authRejected" || status === "serverUnreachable")) {
+    return `Connection: ${label}. Controls paused.`;
+  }
+  return `Connection: ${label}`;
 }

@@ -26,6 +26,22 @@ export interface LiveHubCallbacks {
   onDeviceStatusChanged?: (device: unknown) => void;
   onTimersUpdated?: () => void;
   onReconnected?: () => void;
+  onAuthRejected?: () => void;
+  onServerError?: () => void;
+  onRetryScheduled?: (info: { attempts: number; nextRetryInMs: number }) => void;
+}
+
+function errorText(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  return String(err ?? "");
+}
+
+function isAuthFailure(err: unknown): boolean {
+  return /\b401\b|\b403\b|unauthorized|forbidden/i.test(errorText(err));
+}
+
+function isServerFailure(err: unknown): boolean {
+  return /\b50[0234]\b|server error|bad gateway/i.test(errorText(err));
 }
 
 const INFINITE_RETRY_POLICY: signalR.IRetryPolicy = {
@@ -38,6 +54,8 @@ const INFINITE_RETRY_POLICY: signalR.IRetryPolicy = {
 export class HydrotronicsSignalRClient {
   private connection: signalR.HubConnection | null = null;
   private stopped = false;
+  private retryAttempts = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly hubUrl: string,
@@ -96,23 +114,24 @@ export class HydrotronicsSignalRClient {
       // Restart records are currently unused on desktop.
     });
 
-    connection.onreconnecting(() => {
-      if (!this.stopped) this.callbacks.onStateChange("Reconnecting");
+    connection.onreconnecting((err) => {
+      if (this.stopped) return;
+      this.noteFailure(err);
+      this.callbacks.onStateChange("Reconnecting");
+      this.scheduleRetryNotice(2000);
     });
     connection.onreconnected(() => {
       if (!this.stopped) {
+        this.retryAttempts = 0;
         this.callbacks.onStateChange("Connected");
         this.callbacks.onReconnected?.();
       }
     });
-    connection.onclose(() => {
+    connection.onclose((err) => {
       if (!this.stopped) {
+        this.noteFailure(err);
         this.callbacks.onStateChange("Disconnected");
-        setTimeout(() => {
-          if (!this.stopped) {
-            void this.connectLoop();
-          }
-        }, 5000);
+        this.scheduleReconnect(5000);
       }
     });
 
@@ -130,20 +149,51 @@ export class HydrotronicsSignalRClient {
       this.callbacks.onStateChange("Connecting");
       await this.connection.start();
       if (!this.stopped) {
+        this.retryAttempts = 0;
         this.callbacks.onStateChange("Connected");
       }
-    } catch {
+    } catch (err) {
       if (!this.stopped) {
+        this.noteFailure(err);
         this.callbacks.onStateChange("Disconnected");
-        setTimeout(() => {
-          if (!this.stopped) void this.connectLoop();
-        }, 5000);
+        this.scheduleReconnect(5000);
       }
     }
   }
 
+  private noteFailure(err: unknown): void {
+    if (isAuthFailure(err)) this.callbacks.onAuthRejected?.();
+    else if (isServerFailure(err)) this.callbacks.onServerError?.();
+  }
+
+  private scheduleRetryNotice(nextRetryInMs: number): void {
+    this.retryAttempts += 1;
+    this.callbacks.onRetryScheduled?.({
+      attempts: this.retryAttempts,
+      nextRetryInMs,
+    });
+  }
+
+  private scheduleReconnect(delayMs: number): void {
+    this.scheduleRetryNotice(delayMs);
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.stopped) void this.connectLoop();
+    }, delayMs);
+  }
+
+  async restart(): Promise<void> {
+    await this.stop();
+    await this.start();
+  }
+
   async stop(): Promise<void> {
     this.stopped = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     if (this.connection) {
       try {
         await this.connection.stop();

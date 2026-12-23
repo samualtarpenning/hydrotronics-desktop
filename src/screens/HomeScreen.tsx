@@ -54,7 +54,7 @@ function statusFromMetric(
 }
 
 export const HomeScreen: React.FC = () => {
-  const { readings, dashboardMetrics, actuators, serverClock, setScreen } = useApp();
+  const { readings, dashboardMetrics, actuators, serverClock, setScreen, connectionStatus } = useApp();
 
   const tempMetric = findMetric(dashboardMetrics, "temperature");
   const humMetric = findMetric(dashboardMetrics, "humidity");
@@ -212,7 +212,7 @@ export const HomeScreen: React.FC = () => {
           <div>
             <h2 style={{ fontSize: 16, fontWeight: 600 }}>Relays at a glance</h2>
             <div className="ter num" style={{ fontSize: 12, marginTop: 2 }}>
-              Live via SignalR · Updated {formatClock(serverClock)}
+              {connectionStatus === "connected" ? "Live" : "Last known"} · Updated {formatClock(serverClock)}
             </div>
           </div>
           <button

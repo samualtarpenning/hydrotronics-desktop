@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useApp } from "../context/AppContext";
+import { toFriendlyError } from "../utils/friendlyError";
 
 type SettingsTab =
   | "general"
@@ -28,17 +29,23 @@ export const SettingsScreen: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [ntpEnabled, setNtpEnabled] = useState<boolean>(systemTime?.ntpEnabled ?? true);
   const [timezone, setTimezone] = useState<string>(systemTime?.timezone ?? "America/Chicago");
   const [manualUtc, setManualUtc] = useState<string>(systemTime?.utcNow ?? "");
 
   const saveSection = async (section: string) => {
     setSavedNotice(null);
+    setSaveError(null);
     const payload = settings[section] ?? {};
-    if (!demoMode) {
-      await api.updateSettingsSection(section, payload);
+    try {
+      if (!demoMode) {
+        await api.updateSettingsSection(section, payload);
+      }
+      setSavedNotice(`Saved ${section} settings`);
+    } catch (error) {
+      setSaveError(toFriendlyError(error).message);
     }
-    setSavedNotice(`Saved ${section} settings`);
   };
 
   const updateField = (section: string, key: string, value: unknown) => {
@@ -54,14 +61,19 @@ export const SettingsScreen: React.FC = () => {
 
   const saveSystemTime = async () => {
     setSavedNotice(null);
-    if (!demoMode) {
-      await api.updateSystemTime({
-        ntpEnabled,
-        timezone,
-        ...(ntpEnabled ? {} : { utcNow: manualUtc }),
-      });
+    setSaveError(null);
+    try {
+      if (!demoMode) {
+        await api.updateSystemTime({
+          ntpEnabled,
+          timezone,
+          ...(ntpEnabled ? {} : { utcNow: manualUtc }),
+        });
+      }
+      setSavedNotice("Saved system time configuration");
+    } catch (error) {
+      setSaveError(toFriendlyError(error).message);
     }
-    setSavedNotice("Saved system time configuration");
   };
 
   const isJsonSection = ["general", "camera", "airQuality", "timers", "network"].includes(activeTab);
@@ -103,6 +115,7 @@ export const SettingsScreen: React.FC = () => {
             {TABS.find((t) => t.id === activeTab)?.label}
           </h2>
           {savedNotice && <span className="ok" style={{ fontSize: 13, fontWeight: 600 }}>✓ {savedNotice}</span>}
+          {saveError && <span className="danger" style={{ fontSize: 13, fontWeight: 600 }}>{saveError}</span>}
         </div>
 
         {isJsonSection && (
@@ -112,7 +125,7 @@ export const SettingsScreen: React.FC = () => {
               return (
                 <div key={k} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   <label className="sec" style={{ fontSize: 13, fontWeight: 500 }}>
-                    {k}
+                    {k === "cloudflareHostname" ? "Server hostname" : k}
                   </label>
                   {typeof v === "boolean" ? (
                     <button
@@ -143,7 +156,7 @@ export const SettingsScreen: React.FC = () => {
 
             {activeTab === "network" && (
               <div className="ter" style={{ fontSize: 12 }}>
-                Desktop Cloudflare connection settings and API keys are loaded from your local <code>.env</code> file and are never displayed in plain text.
+                Desktop connection settings and the API key are loaded from your local <code>.env</code> file and are never displayed in plain text.
               </div>
             )}
 
