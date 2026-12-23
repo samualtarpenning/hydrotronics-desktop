@@ -12,8 +12,11 @@ import {
   SettingsMap,
   SystemStatusDto,
   SystemTimeDto,
+  TimerBatchRequest,
+  TimerBatchResponse,
   TimerPreviewResponse,
   TimerRuleDto,
+  TimerRuleWrite,
   UpdateCheckAcceptedDto,
   UpdateInstallAcceptedDto,
   UpdateInventoryDto,
@@ -21,12 +24,8 @@ import {
   UpdateJobListItemDto,
   UpdateSettingsDto,
 } from "../types/api";
-import {
-  normalizeTimerPreview,
-  normalizeTimerRule,
-  normalizeTimerRules,
-  toTimerRuleWriteRequest,
-} from "../utils/timers";
+import { normalizeTimerPreview } from "../utils/timerPreview";
+import { normalizeTimerRule, normalizeTimerRules, toTimerRuleWrite } from "../utils/timerWrite";
 import {
   normalizeUpdateInventory,
   normalizeUpdateJob,
@@ -315,26 +314,18 @@ export class HydrotronicsApiClient {
     return this.request<unknown>("GET", `/api/v2/timers/rules${suffix}`).then(normalizeTimerRules);
   }
 
-  createTimerRule(rule: Omit<TimerRuleDto, "id">): Promise<TimerRuleDto> {
-    return this.request<unknown>("POST", "/api/v2/timers/rules", toTimerRuleWriteRequest(rule)).then(
-      (payload) => {
-        const created = normalizeTimerRule(payload);
-        if (!created) throw new Error("Timer rule response was empty");
-        return created;
-      }
+  createTimerRule(rule: TimerRuleWrite | Omit<TimerRuleDto, "id"> | TimerRuleDto): Promise<TimerRuleDto> {
+    return this.request<unknown>("POST", "/api/v2/timers/rules", toTimerRuleWrite(rule as TimerRuleDto)).then(
+      (body) => normalizeTimerRule(body) ?? (body as TimerRuleDto)
     );
   }
 
-  updateTimerRule(id: string, rule: TimerRuleDto): Promise<TimerRuleDto> {
+  updateTimerRule(id: string, rule: TimerRuleWrite | TimerRuleDto): Promise<TimerRuleDto> {
     return this.request<unknown>(
       "PUT",
       `/api/v2/timers/rules/${encodeURIComponent(id)}`,
-      toTimerRuleWriteRequest(rule)
-    ).then((payload) => {
-      const saved = normalizeTimerRule(payload);
-      if (!saved) throw new Error("Timer rule response was empty");
-      return saved;
-    });
+      toTimerRuleWrite(rule as TimerRuleDto)
+    ).then((body) => normalizeTimerRule(body) ?? (body as TimerRuleDto));
   }
 
   setTimerRuleEnabled(id: string, enabled: boolean): Promise<TimerRuleDto> {
@@ -342,11 +333,7 @@ export class HydrotronicsApiClient {
       "PATCH",
       `/api/v2/timers/rules/${encodeURIComponent(id)}/enabled`,
       { enabled }
-    ).then((payload) => {
-      const saved = normalizeTimerRule(payload);
-      if (!saved) throw new Error("Timer rule response was empty");
-      return saved;
-    });
+    ).then((body) => normalizeTimerRule(body) ?? (body as TimerRuleDto));
   }
 
   deleteTimerRule(id: string): Promise<void> {
@@ -359,9 +346,33 @@ export class HydrotronicsApiClient {
   getTimerPreview(date: string, deviceKind?: DeviceKind): Promise<TimerPreviewResponse> {
     const qs = new URLSearchParams({ date });
     if (deviceKind) qs.set("deviceKind", deviceKind);
-    return this.request<unknown>("GET", `/api/v2/timers/preview?${qs.toString()}`).then(
-      normalizeTimerPreview
+    return this.request<unknown>("GET", `/api/v2/timers/preview?${qs.toString()}`).then((payload) =>
+      normalizeTimerPreview(payload)
     );
+  }
+
+  batchTimerRules(request: TimerBatchRequest): Promise<TimerBatchResponse> {
+    const body = {
+      rules: request.rules.map((rule) => toTimerRuleWrite(rule)),
+      replaceExisting: request.replaceExisting,
+      dryRun: request.dryRun,
+    };
+    return this.request<unknown>("POST", "/api/v2/timers/rules/batch", body).then((payload) => {
+      const record = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+      const created = Array.isArray(record.created) ? normalizeTimerRules(record.created) : [];
+      const updated = Array.isArray(record.updated) ? normalizeTimerRules(record.updated) : [];
+      const deleted = Array.isArray(record.deleted)
+        ? record.deleted.filter((id): id is string => typeof id === "string")
+        : Array.isArray(record.deletedIds)
+          ? record.deletedIds.filter((id): id is string => typeof id === "string")
+          : [];
+      return {
+        created,
+        updated,
+        deleted,
+        dryRun: record.dryRun === true || request.dryRun,
+      };
+    });
   }
 
   // --- Settings v2 routes (/api/v2/settings/*) ---

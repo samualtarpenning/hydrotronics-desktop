@@ -53,7 +53,10 @@ import {
   DEMO_SYSTEM_TIME,
   DEMO_TIMER_PREVIEW,
   DEMO_TIMER_RULES,
+  demoTimersForShot,
+  TimersShot,
 } from "../utils/demoData";
+import { buildPreviewFromRules } from "../utils/timerPreview";
 import { toIsoDate } from "../utils/format";
 import { applyDashboardMetrics, mergeReadings } from "../utils/readingsNormalize";
 import { sortActuatorsByRelayIndex } from "../utils/actuators";
@@ -64,7 +67,6 @@ import {
   shouldShowConnectionBanner,
 } from "../utils/connectionStatus";
 import { FriendlyError, toFriendlyError } from "../utils/friendlyError";
-import { normalizeTimerPreview, normalizeTimerRules } from "../utils/timers";
 import {
   RELAY_FLASH_MS,
   RELAY_OPPOSITE_HOLD_MS,
@@ -159,6 +161,8 @@ export interface AppContextValue {
   demoConnection: DemoConnectionMode;
   demoPopoverOpen: boolean;
   demoDetailsOpen: boolean;
+  timersShot: TimersShot | null;
+  timersEpoch: number;
   demoRelayShot: "pending" | "timeout" | null;
   relayCommands: RelayCommandMap;
   relayAnnouncement: string;
@@ -223,6 +227,7 @@ function parseInitialParams(): {
   conn: DemoConnectionMode;
   popover: boolean;
   details: boolean;
+  timersShot: TimersShot | null;
   relayShot: "pending" | "timeout" | null;
   updatesShot: DemoUpdatesShot;
   focusTarget: string | null;
@@ -252,6 +257,13 @@ function parseInitialParams(): {
     rawConn === "connecting"
       ? rawConn
       : "connected";
+  const rawShot = params.get("shot");
+  const timersShot: TimersShot | null =
+    rawShot === "empty" || rawShot === "preview" || rawShot === "editor" || rawShot === "week"
+      ? rawShot
+      : demo && screen === "timers"
+        ? "empty"
+        : null;
   return {
     demo,
     screen,
@@ -259,6 +271,7 @@ function parseInitialParams(): {
     conn,
     popover: params.get("popover") === "1",
     details: params.get("details") === "1",
+    timersShot,
     updatesShot: demoUpdatesShotFromParam(params.get("upd")),
     focusTarget: params.get("target"),
     relayShot:
@@ -277,6 +290,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const init = useMemo(parseInitialParams, []);
   const demoMode = init.demo;
   const demoShot = demoMode && init.screen === "controls";
+  const demoTimers = demoMode && init.screen === "timers" ? demoTimersForShot(init.timersShot) : null;
   const demoRelayShot = demoMode ? init.relayShot : null;
 
   const [screen, setScreen] = useState<ScreenId>(init.screen);
@@ -365,7 +379,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? DEMO_PENDING_ACTUATORS
         : demoRelayShot === "timeout"
           ? DEMO_TIMEOUT_ACTUATORS
-          : DEMO_ACTUATORS
+          : (demoTimers?.actuators ?? DEMO_ACTUATORS)
       : []
   );
   const [relayCommands, setRelayCommands] = useState<RelayCommandMap>(() => {
@@ -429,11 +443,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   relayCommandsRef.current = relayCommands;
   actuatorsRef.current = actuators;
   const [timerRules, setTimerRules] = useState<TimerRuleDto[]>(
-    demoMode ? normalizeTimerRules(DEMO_TIMER_RULES) : []
+    demoMode ? (demoTimers?.rules ?? DEMO_TIMER_RULES) : []
   );
-  const [timerPreview, setTimerPreview] = useState<TimerPreviewResponse | null>(
-    demoMode ? normalizeTimerPreview(DEMO_TIMER_PREVIEW) : null
-  );
+  const [timerPreview, setTimerPreview] = useState<TimerPreviewResponse | null>(() => {
+    if (!demoMode) return null;
+    if (demoTimers) {
+      return buildPreviewFromRules(demoTimers.rules, "2026-12-22");
+    }
+    return DEMO_TIMER_PREVIEW;
+  });
+  const [timersEpoch, setTimersEpoch] = useState(0);
   const [timerLoadError, setTimerLoadError] = useState<FriendlyError | null>(null);
   const [cameraConfig, setCameraConfig] = useState<CameraConfigDto | null>(
     demoMode ? DEMO_CAMERA_CONFIG : null
@@ -821,10 +840,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ]);
       setTimerRules(rules);
       setTimerPreview(preview);
+      setTimersEpoch((n) => n + 1);
       setTimerLoadError(null);
     } catch (error) {
       setTimerLoadError(toFriendlyError(error, new Date(), { timer: true }));
-      throw error;
     }
   };
 
@@ -1014,7 +1033,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       },
       onTimersUpdated: () => {
-        if (!cancelled) void refreshTimers();
+        if (!cancelled) {
+          setTimersEpoch((n) => n + 1);
+          void refreshTimers();
+        }
       },
       onUpdateProgress: (progress) => {
         if (!cancelled) updatesRef.current.onUpdateProgress(progress);
@@ -1210,6 +1232,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     demoConnection: init.conn,
     demoPopoverOpen: init.popover,
     demoDetailsOpen: init.details,
+    timersShot: init.timersShot,
+    timersEpoch,
     demoRelayShot,
     relayCommands,
     relayAnnouncement,

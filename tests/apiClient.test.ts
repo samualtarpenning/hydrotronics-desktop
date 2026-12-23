@@ -64,7 +64,7 @@ describe("HydrotronicsApiClient", () => {
       enabled: true,
       priority: 1,
       mode: "Window",
-      daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+      daysOfWeek: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
       startTime: "06:00:00",
       endTime: "20:00:00",
       desiredOn: true,
@@ -79,16 +79,8 @@ describe("HydrotronicsApiClient", () => {
     const body = JSON.parse(String(init.body));
     expect(body.actuatorId).toBeUndefined();
     expect(body.deviceKind).toBe("lights");
-    expect(body.daysOfWeek).toEqual([
-      "Monday",
-      "Tuesday",
-      "Wednesday",
-      "Thursday",
-      "Friday",
-      "Saturday",
-      "Sunday",
-    ]);
-    expect(created.daysOfWeek).toEqual(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
+    expect(body.daysOfWeek).toBeNull();
+    expect(created.daysOfWeek).toBeNull();
     expect(created.deviceKind).toBe("lights");
   });
 
