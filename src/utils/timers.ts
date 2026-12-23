@@ -406,14 +406,17 @@ export function ruleSentenceSummary(rule: TimerRuleDto): string {
   return `ON ${formatHm(parseHmsString(rule.startTime))}–${formatHm(parseHmsString(rule.endTime))} · ${days}`;
 }
 
+/** v3 snap: 5 min default, Shift = 1 min, Alt = 1 s (no snap). */
 export function snapSeconds(
   seconds: number,
   options?: { alt?: boolean; shift?: boolean }
 ): number {
-  const step = options?.shift ? 1 : options?.alt ? 60 : 300;
+  const step = options?.alt ? 1 : options?.shift ? 60 : 300;
   const snapped = Math.round(seconds / step) * step;
   return Math.max(0, Math.min(86400, snapped));
 }
+
+export const MIN_DRAG_DURATION_SECONDS = 15 * 60;
 
 export function secondsFromPointer(clientX: number, trackLeft: number, trackWidth: number): number {
   if (trackWidth <= 0) return 0;
@@ -449,11 +452,20 @@ export function applyWindowDrag(args: {
       const end = (start + length) % 86400;
       return { start, end: end === 0 && length === 86400 ? 86400 : end };
     }
-    return { start: Math.min(snapped, 86399), end: args.end };
+    let start = Math.min(snapped, 86399);
+    const end = args.end === 0 ? 86400 : args.end;
+    if (end > start && end - start < MIN_DRAG_DURATION_SECONDS) {
+      start = Math.max(0, end - MIN_DRAG_DURATION_SECONDS);
+    }
+    return { start, end: args.end };
   }
 
   if (args.edge === "end") {
-    return { start: args.start, end: snapped === 0 ? 86400 : snapped };
+    let end = snapped === 0 ? 86400 : snapped;
+    if (end > args.start && end - args.start < MIN_DRAG_DURATION_SECONDS) {
+      end = Math.min(86400, args.start + MIN_DRAG_DURATION_SECONDS);
+    }
+    return { start: args.start, end };
   }
 
   const offset = args.grabOffset ?? 0;
