@@ -1,46 +1,60 @@
-import React from "react";
+import React, { useState } from "react";
 import { useApp } from "../context/AppContext";
 import { ActuatorDto } from "../types/api";
 import { ExhaustIcon, FanIcon, LightsIcon, PumpIcon } from "../components/Icons";
+import { formatApiError } from "../utils/apiError";
+import { applyOptimisticActuatorOverride, replaceActuator } from "../utils/actuatorOverride";
+import { isLightsKind, sortActuatorsByRelayIndex } from "../utils/actuators";
 
 export const ControlsScreen: React.FC = () => {
-  const { demoMode, api, signalRState, actuators, setActuators, setScreen } = useApp();
+  const { demoMode, api, signalRState, actuators, setActuators, setScreen, showToast } = useApp();
   const disabled = !demoMode && signalRState === "Disconnected";
+  const [commandError, setCommandError] = useState<{ actuatorId: string; message: string } | null>(
+    null
+  );
 
   const iconFor = (kind: string) => {
-    if (kind === "lights") return LightsIcon;
+    if (isLightsKind(kind)) return LightsIcon;
     if (kind === "pump") return PumpIcon;
     if (kind === "fan") return FanIcon;
     return ExhaustIcon;
   };
 
+  const relayCards = sortActuatorsByRelayIndex(actuators);
+
   const applyOverride = async (act: ActuatorDto, mode: "Auto" | "Manual", on?: boolean, secs = 1800) => {
     if (disabled) return;
+    const previous = act;
+    setCommandError(null);
+    setActuators((prev) => replaceActuator(prev, applyOptimisticActuatorOverride(act, mode, on, secs)));
+
     if (demoMode) {
-      setActuators((prev) =>
-        prev.map((a) =>
-          a.id === act.id
-            ? {
-                ...a,
-                mode,
-                on: mode === "Manual" && on !== undefined ? on : a.on,
-                override: mode === "Manual" ? { active: true, on: on ?? a.on, remainingSeconds: secs } : null,
-              }
-            : a
-        )
-      );
       return;
     }
-    if (mode === "Auto") {
-      await api.clearActuatorOverride(act.id);
-    } else {
-      await api.setActuatorOverride(act.id, { on: on ?? !act.on, expiresInSeconds: secs });
+
+    try {
+      if (mode === "Auto") {
+        await api.clearActuatorOverride(act.id);
+      } else {
+        const updated = await api.setActuatorOverride(act.id, {
+          on: on ?? !act.on,
+          expiresInSeconds: secs,
+        });
+        if (updated) {
+          setActuators((prev) => replaceActuator(prev, updated));
+        }
+      }
+    } catch (error) {
+      setActuators((prev) => replaceActuator(prev, previous));
+      const message = formatApiError(error);
+      setCommandError({ actuatorId: act.id, message });
+      showToast(message);
     }
   };
 
   return (
     <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 16 }}>
-      {actuators.map((act) => {
+      {relayCards.map((act) => {
         const Icon = iconFor(act.kind);
         const isManual = act.mode?.toLowerCase() === "manual";
         return (
@@ -51,7 +65,7 @@ export const ControlsScreen: React.FC = () => {
                 <div>
                   <h2 style={{ fontSize: 18, fontWeight: 600 }}>{act.name}</h2>
                   <div className="ter" style={{ fontSize: 12 }}>
-                    Relay {act.relayIndex} · ESP8266 {act.online === false ? "Offline" : "Online"}
+                    Relay {act.relayIndex} · Controller {act.online === false ? "offline" : "online"}
                   </div>
                 </div>
               </div>
@@ -70,6 +84,12 @@ export const ControlsScreen: React.FC = () => {
             {act.held && (
               <div className="badge warn" style={{ height: 30, padding: "0 10px" }}>
                 Fail-safe hold: {act.heldReason || "Interlock active"}
+              </div>
+            )}
+
+            {commandError?.actuatorId === act.id && (
+              <div className="ctrl-command-error" role="alert">
+                {commandError.message}
               </div>
             )}
 

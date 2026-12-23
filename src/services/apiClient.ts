@@ -5,6 +5,7 @@ import {
   CameraConfigDto,
   CameraStillDto,
   CurrentReadingsDto,
+  DashboardResponse,
   DeviceKind,
   HistoryPointDto,
   ProfileSetpointDto,
@@ -14,6 +15,23 @@ import {
   TimerPreviewResponse,
   TimerRuleDto,
 } from "../types/api";
+import {
+  backendMetricName,
+  normalizeActuator,
+  normalizeActuators,
+  normalizeAlerts,
+  normalizeCalibrations,
+  normalizeCameraConfig,
+  normalizeCameraStill,
+  normalizeCameraStills,
+  normalizeDashboard,
+  normalizeHistoryPoints,
+  normalizeSetpoints,
+  normalizeSystemStatus,
+  normalizeSystemTime,
+  toSystemTimeWrite,
+} from "../utils/apiNormalize";
+import { normalizeCurrentReadings } from "../utils/readingsNormalize";
 
 export interface ApiClientOptions {
   baseUrl: string;
@@ -103,28 +121,44 @@ export class HydrotronicsApiClient {
 
   // --- Core v1 routes ---
 
+  getDashboard(): Promise<DashboardResponse> {
+    return this.request<unknown>("GET", "/api/dashboard").then(normalizeDashboard);
+  }
+
   getCurrentReadings(): Promise<CurrentReadingsDto> {
-    return this.request<CurrentReadingsDto>("GET", "/api/readings/current");
+    return this.request<unknown>("GET", "/api/readings/current").then((payload) =>
+      normalizeCurrentReadings(payload)
+    );
   }
 
   getHistory(metric: string, hours = 24): Promise<HistoryPointDto[]> {
-    const qs = new URLSearchParams({ metric, hours: String(hours) });
-    return this.request<HistoryPointDto[]>("GET", `/api/history?${qs.toString()}`);
+    const to = new Date();
+    const from = new Date(to.getTime() - hours * 3_600_000);
+    const qs = new URLSearchParams({
+      metric: backendMetricName(metric),
+      hours: String(hours),
+      from: from.toISOString(),
+      to: to.toISOString(),
+      bucket: "hour",
+    });
+    if (hours === 24) qs.set("range", "24h");
+    if (hours === 168) qs.set("range", "7d");
+    return this.request<unknown>("GET", `/api/history?${qs.toString()}`).then(normalizeHistoryPoints);
   }
 
   getActuators(): Promise<ActuatorDto[]> {
-    return this.request<ActuatorDto[]>("GET", "/api/actuators");
+    return this.request<unknown>("GET", "/api/actuators").then(normalizeActuators);
   }
 
   setActuatorOverride(
     actuatorId: string,
     payload: { on: boolean; expiresInSeconds: number }
   ): Promise<ActuatorDto> {
-    return this.request<ActuatorDto>(
+    return this.request<unknown>(
       "POST",
       `/api/actuators/${encodeURIComponent(actuatorId)}/override`,
       payload
-    );
+    ).then((body) => normalizeActuator(body) ?? (body as ActuatorDto));
   }
 
   clearActuatorOverride(actuatorId: string): Promise<void> {
@@ -138,18 +172,18 @@ export class HydrotronicsApiClient {
     actuatorId: string,
     payload: { command: string; on?: boolean; minutes?: number }
   ): Promise<ActuatorDto> {
-    return this.request<ActuatorDto>(
+    return this.request<unknown>(
       "POST",
       `/api/actuators/${encodeURIComponent(actuatorId)}/commands`,
       payload
-    );
+    ).then((body) => normalizeActuator(body) ?? (body as ActuatorDto));
   }
 
   getAlerts(activeOnly = false): Promise<AlertDto[]> {
-    return this.request<AlertDto[]>(
+    return this.request<unknown>(
       "GET",
       `/api/alerts?activeOnly=${activeOnly ? "true" : "false"}`
-    );
+    ).then(normalizeAlerts);
   }
 
   acknowledgeAlert(id: string): Promise<void> {
@@ -164,27 +198,37 @@ export class HydrotronicsApiClient {
   }
 
   getSystemStatus(): Promise<SystemStatusDto> {
-    return this.request<SystemStatusDto>("GET", "/api/system/status");
+    return this.request<unknown>("GET", "/api/system/status").then(normalizeSystemStatus);
   }
 
   getSystemTime(): Promise<SystemTimeDto> {
-    return this.request<SystemTimeDto>("GET", "/api/system/time");
+    return this.request<unknown>("GET", "/api/system/time").then(normalizeSystemTime);
   }
 
   updateSystemTime(payload: Partial<SystemTimeDto>): Promise<SystemTimeDto> {
-    return this.request<SystemTimeDto>("PUT", "/api/system/time", payload);
+    return this.request<unknown>("PUT", "/api/system/time", toSystemTimeWrite(payload)).then(
+      normalizeSystemTime
+    );
   }
 
-  getProfileSetpoints(): Promise<ProfileSetpointDto[]> {
-    return this.request<ProfileSetpointDto[]>("GET", "/api/profile/setpoints");
+  async getProfileSetpoints(): Promise<ProfileSetpointDto[]> {
+    try {
+      const payload = await this.request<unknown>("GET", "/api/profile/setpoints");
+      const setpoints = normalizeSetpoints(payload);
+      if (setpoints.length > 0) return setpoints;
+    } catch {
+      // Fall through to GET /api/profile, which the kiosk uses as the source of truth.
+    }
+    const profile = await this.request<unknown>("GET", "/api/profile");
+    return normalizeSetpoints(profile);
   }
 
   updateProfileSetpoints(setpoints: ProfileSetpointDto[]): Promise<ProfileSetpointDto[]> {
-    return this.request<ProfileSetpointDto[]>("PUT", "/api/profile/setpoints", setpoints);
+    return this.request<unknown>("PUT", "/api/profile/setpoints", setpoints).then(normalizeSetpoints);
   }
 
   getCalibrations(): Promise<CalibrationRecordDto[]> {
-    return this.request<CalibrationRecordDto[]>("GET", "/api/calibrations");
+    return this.request<unknown>("GET", "/api/calibrations").then(normalizeCalibrations);
   }
 
   // --- Granular Timers v2 routes (/api/v2/timers/*) ---
@@ -256,7 +300,7 @@ export class HydrotronicsApiClient {
   // --- Camera & Time-lapse routes (/api/camera/*) ---
 
   getCameraConfig(): Promise<CameraConfigDto> {
-    return this.request<CameraConfigDto>("GET", "/api/camera/config");
+    return this.request<unknown>("GET", "/api/camera/config").then(normalizeCameraConfig);
   }
 
   getCameraStills(params?: {
@@ -271,11 +315,15 @@ export class HydrotronicsApiClient {
     if (params?.slot) qs.set("slot", params.slot);
     if (params?.limit) qs.set("limit", String(params.limit));
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
-    return this.request<CameraStillDto[]>("GET", `/api/camera/stills${suffix}`);
+    return this.request<unknown>("GET", `/api/camera/stills${suffix}`).then(normalizeCameraStills);
   }
 
   captureCameraSnapshot(): Promise<CameraStillDto> {
-    return this.request<CameraStillDto>("POST", "/api/camera/snapshot");
+    return this.request<unknown>("POST", "/api/camera/snapshot").then((payload) => {
+      const still = normalizeCameraStill(payload);
+      if (!still) throw new Error("Camera snapshot response was empty");
+      return still;
+    });
   }
 
   getCameraExportUrl(params: { from?: string; to?: string; fps?: number }): string {

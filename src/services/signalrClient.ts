@@ -1,20 +1,31 @@
 import * as signalR from "@microsoft/signalr";
 import {
   ActuatorDto,
+  AlertDto,
   CameraStillDto,
-  CurrentReadingsDto,
   SignalRState,
   SystemStatusDto,
   SystemTimeDto,
 } from "../types/api";
+import {
+  normalizeActuator,
+  normalizeAlert,
+  normalizeCameraStill,
+  normalizeSystemStatus,
+  normalizeSystemTime,
+} from "../utils/apiNormalize";
 
 export interface LiveHubCallbacks {
   onStateChange: (state: SignalRState) => void;
-  onReadingsReceived?: (readings: CurrentReadingsDto) => void;
+  onReadingsReceived?: (readings: unknown) => void;
   onActuatorStateChanged?: (actuator: ActuatorDto) => void;
   onCameraStillCaptured?: (still: CameraStillDto) => void;
   onTimeUpdated?: (time: SystemTimeDto) => void;
   onSystemStatusUpdated?: (status: SystemStatusDto) => void;
+  onAlertRaised?: (alert: AlertDto) => void;
+  onDeviceStatusChanged?: (device: unknown) => void;
+  onTimersUpdated?: () => void;
+  onReconnected?: () => void;
 }
 
 const INFINITE_RETRY_POLICY: signalR.IRetryPolicy = {
@@ -51,32 +62,52 @@ export class HydrotronicsSignalRClient {
       .configureLogging(signalR.LogLevel.Warning)
       .build();
 
-    connection.on("ReadingsReceived", (payload: CurrentReadingsDto) => {
+    connection.on("ReadingsReceived", (payload: unknown) => {
       this.callbacks.onReadingsReceived?.(payload);
     });
-    connection.on("ActuatorStateChanged", (payload: ActuatorDto) => {
-      this.callbacks.onActuatorStateChanged?.(payload);
+    connection.on("ActuatorStateChanged", (payload: unknown) => {
+      const actuator = normalizeActuator(payload);
+      if (actuator) this.callbacks.onActuatorStateChanged?.(actuator);
     });
-    connection.on("CameraStillCaptured", (payload: CameraStillDto) => {
-      this.callbacks.onCameraStillCaptured?.(payload);
+    connection.on("CameraStillCaptured", (payload: unknown) => {
+      const still = normalizeCameraStill(payload);
+      if (still) this.callbacks.onCameraStillCaptured?.(still);
     });
-    connection.on("TimeUpdated", (payload: SystemTimeDto) => {
-      this.callbacks.onTimeUpdated?.(payload);
+    connection.on("TimeUpdated", (payload: unknown) => {
+      this.callbacks.onTimeUpdated?.(normalizeSystemTime(payload));
     });
-    connection.on("SystemStatusUpdated", (payload: SystemStatusDto) => {
-      this.callbacks.onSystemStatusUpdated?.(payload);
+    connection.on("SystemStatusUpdated", (payload: unknown) => {
+      this.callbacks.onSystemStatusUpdated?.(normalizeSystemStatus(payload));
+    });
+    connection.on("AlertRaised", (payload: unknown) => {
+      const alert = normalizeAlert(payload);
+      if (alert) this.callbacks.onAlertRaised?.(alert);
+    });
+    connection.on("DeviceStatusChanged", (payload: unknown) => {
+      this.callbacks.onDeviceStatusChanged?.(payload);
+    });
+    connection.on("TimersUpdated", () => {
+      this.callbacks.onTimersUpdated?.();
+    });
+    connection.on("LatchesUpdated", () => {
+      // Desktop does not render latch rows; keep the subscription so the hub contract stays complete.
+    });
+    connection.on("RestartRecorded", () => {
+      // Restart records are currently unused on desktop.
     });
 
     connection.onreconnecting(() => {
       if (!this.stopped) this.callbacks.onStateChange("Reconnecting");
     });
     connection.onreconnected(() => {
-      if (!this.stopped) this.callbacks.onStateChange("Connected");
+      if (!this.stopped) {
+        this.callbacks.onStateChange("Connected");
+        this.callbacks.onReconnected?.();
+      }
     });
     connection.onclose(() => {
       if (!this.stopped) {
         this.callbacks.onStateChange("Disconnected");
-        // Retry initial connect loop if closed unexpectedly
         setTimeout(() => {
           if (!this.stopped) {
             void this.connectLoop();

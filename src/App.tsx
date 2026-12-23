@@ -36,6 +36,19 @@ const ActiveScreen: React.FC = () => {
   }
 };
 
+const AppToast: React.FC = () => {
+  const { toastMessage, dismissToast } = useApp();
+  if (!toastMessage) return null;
+  return (
+    <div className="app-toast" role="alert">
+      <div className="app-toast-copy">{toastMessage}</div>
+      <button type="button" className="app-toast-dismiss" onClick={dismissToast}>
+        Dismiss
+      </button>
+    </div>
+  );
+};
+
 export const App: React.FC = () => {
   return (
     <AppProvider>
@@ -47,6 +60,7 @@ export const App: React.FC = () => {
             <ActiveScreen />
           </main>
         </div>
+        <AppToast />
       </div>
     </AppProvider>
   );

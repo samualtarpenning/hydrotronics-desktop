@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActuatorDto,
   AlertDto,
@@ -6,6 +6,7 @@ import {
   CameraConfigDto,
   CameraStillDto,
   CurrentReadingsDto,
+  DashboardMetricDto,
   DesktopConfig,
   ProfileSetpointDto,
   ScreenId,
@@ -36,6 +37,8 @@ import {
   DEMO_TIMER_RULES,
 } from "../utils/demoData";
 import { toIsoDate } from "../utils/format";
+import { applyDashboardMetrics, mergeReadings } from "../utils/readingsNormalize";
+import { sortActuatorsByRelayIndex } from "../utils/actuators";
 
 export interface AppContextValue {
   demoMode: boolean;
@@ -56,6 +59,7 @@ export interface AppContextValue {
   systemStatus: SystemStatusDto;
   systemTime: SystemTimeDto | null;
   readings: CurrentReadingsDto;
+  dashboardMetrics: DashboardMetricDto[];
   actuators: ActuatorDto[];
   setActuators: React.Dispatch<React.SetStateAction<ActuatorDto[]>>;
   timerRules: TimerRuleDto[];
@@ -76,6 +80,9 @@ export interface AppContextValue {
   refreshTimers: () => Promise<void>;
   refreshCamera: () => Promise<void>;
   refreshAlerts: () => Promise<void>;
+  toastMessage: string | null;
+  showToast: (message: string) => void;
+  dismissToast: () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -138,7 +145,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [systemStatus, setSystemStatus] = useState<SystemStatusDto>(
     demoMode
       ? DEMO_SYSTEM_STATUS
-      : { version: "1.0.0", serverTimeUtc: new Date().toISOString() }
+      : { version: "", serverTimeUtc: new Date().toISOString() }
   );
   const [systemTime, setSystemTime] = useState<SystemTimeDto | null>(
     demoMode ? DEMO_SYSTEM_TIME : null
@@ -146,6 +153,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [readings, setReadings] = useState<CurrentReadingsDto>(
     demoMode ? DEMO_READINGS : {}
   );
+  const [dashboardMetrics, setDashboardMetrics] = useState<DashboardMetricDto[]>([]);
   const [actuators, setActuators] = useState<ActuatorDto[]>(
     demoMode ? DEMO_ACTUATORS : []
   );
@@ -169,6 +177,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [calibrations, setCalibrations] = useState<CalibrationRecordDto[]>(
     demoMode ? DEMO_CALIBRATIONS : []
   );
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current != null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToastMessage(null);
+  }, []);
+
+  const showToast = useCallback(
+    (message: string) => {
+      const text = message.trim();
+      if (!text) return;
+      if (toastTimerRef.current != null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      setToastMessage(text);
+      toastTimerRef.current = window.setTimeout(() => {
+        toastTimerRef.current = null;
+        setToastMessage(null);
+      }, 6000);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current != null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   // Monotonic server-synced clock anchor
   const clockAnchorRef = useRef<{ serverMs: number; perfMs: number }>({
@@ -308,6 +350,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const hydrate = async () => {
       try {
         const [
+          dashRes,
           statusRes,
           timeRes,
           readingsRes,
@@ -321,6 +364,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setpointsRes,
           calRes,
         ] = await Promise.allSettled([
+          api.getDashboard(),
           api.getSystemStatus(),
           api.getSystemTime(),
           api.getCurrentReadings(),
@@ -336,16 +380,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ]);
 
         if (cancelled) return;
+        if (dashRes.status === "fulfilled") {
+          const dash = dashRes.value;
+          setDashboardMetrics(dash.metrics);
+          if (dash.serverVersion) {
+            setSystemStatus((prev) => ({
+              ...prev,
+              version: dash.serverVersion ?? prev.version,
+              serverVersion: dash.serverVersion ?? prev.serverVersion,
+            }));
+          }
+          if (dash.time) {
+            setSystemTime(dash.time);
+            syncClock(dash.time.utcNow);
+          }
+          if (dash.readings.length > 0) {
+            setReadings((prev) => applyDashboardMetrics(mergeReadings(prev, dash.readings), dash.metrics));
+          } else if (dash.metrics.length > 0) {
+            setReadings((prev) => applyDashboardMetrics(prev, dash.metrics));
+          }
+          if (dash.actuators.length > 0) setActuators(sortActuatorsByRelayIndex(dash.actuators));
+          if (dash.activeAlerts.length > 0) setAlerts(dash.activeAlerts);
+        }
         if (statusRes.status === "fulfilled") {
-          setSystemStatus(statusRes.value);
+          setSystemStatus((prev) => ({
+            ...statusRes.value,
+            version: statusRes.value.version || prev.version,
+            serverVersion: statusRes.value.serverVersion || prev.serverVersion,
+          }));
           syncClock(statusRes.value.serverTimeUtc);
         }
         if (timeRes.status === "fulfilled") {
           setSystemTime(timeRes.value);
           syncClock(timeRes.value.utcNow);
         }
-        if (readingsRes.status === "fulfilled") setReadings(readingsRes.value);
-        if (actuatorsRes.status === "fulfilled") setActuators(actuatorsRes.value);
+        if (readingsRes.status === "fulfilled") {
+          setReadings((prev) => mergeReadings(prev, readingsRes.value));
+        }
+        if (actuatorsRes.status === "fulfilled") setActuators(sortActuatorsByRelayIndex(actuatorsRes.value));
         if (alertsRes.status === "fulfilled") setAlerts(alertsRes.value);
         if (rulesRes.status === "fulfilled") setTimerRules(rulesRes.value);
         if (previewRes.status === "fulfilled") setTimerPreview(previewRes.value);
@@ -365,8 +437,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       onStateChange: (state) => {
         if (!cancelled) setSignalRState(state);
       },
-      onReadingsReceived: (r) => {
-        if (!cancelled) setReadings(r);
+      onReadingsReceived: (payload) => {
+        if (!cancelled) setReadings((prev) => mergeReadings(prev, payload));
       },
       onActuatorStateChanged: (updated) => {
         if (cancelled) return;
@@ -374,11 +446,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const idx = prev.findIndex(
             (a) => a.id === updated.id || a.relayIndex === updated.relayIndex
           );
-          if (idx === -1) return [...prev, updated];
+          if (idx === -1) return sortActuatorsByRelayIndex([...prev, updated]);
           const copy = [...prev];
           copy[idx] = updated;
+          return sortActuatorsByRelayIndex(copy);
+        });
+      },
+      onAlertRaised: (alert) => {
+        if (cancelled) return;
+        setAlerts((prev) => {
+          const idx = prev.findIndex((item) => item.id === alert.id);
+          if (idx === -1) return [alert, ...prev];
+          const copy = [...prev];
+          copy[idx] = alert;
           return copy;
         });
+      },
+      onTimersUpdated: () => {
+        if (!cancelled) void refreshTimers();
+      },
+      onReconnected: () => {
+        if (!cancelled) void hydrate();
       },
       onCameraStillCaptured: (still) => {
         if (cancelled) return;
@@ -440,6 +528,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     systemStatus,
     systemTime,
     readings,
+    dashboardMetrics,
     actuators,
     setActuators,
     timerRules,
@@ -460,6 +549,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     refreshTimers,
     refreshCamera,
     refreshAlerts,
+    toastMessage,
+    showToast,
+    dismissToast,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

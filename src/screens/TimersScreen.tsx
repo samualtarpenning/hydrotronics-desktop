@@ -16,6 +16,9 @@ import {
 } from "../utils/timers";
 import { HmsInput } from "../components/HmsInput";
 import { ExhaustIcon, FanIcon, LightsIcon, PumpIcon } from "../components/Icons";
+import { formatApiError } from "../utils/apiError";
+import { applyOptimisticActuatorOverride, replaceActuator } from "../utils/actuatorOverride";
+import { findActuatorByKind } from "../utils/actuators";
 
 const DEVICE_ORDER: {
   kind: DeviceKind;
@@ -50,6 +53,7 @@ export const TimersScreen: React.FC = () => {
     setTimerRules,
     timerPreview,
     refreshTimers,
+    showToast,
   } = useApp();
 
   const isDisconnected = !demoMode && signalRState === "Disconnected";
@@ -109,7 +113,7 @@ export const TimersScreen: React.FC = () => {
   const nowPct = (nowSeconds / 86400) * 100;
 
   const selectedActuator = useMemo(
-    () => actuators.find((a) => a.kind === selectedDevice),
+    () => findActuatorByKind(actuators, selectedDevice),
     [actuators, selectedDevice]
   );
 
@@ -225,35 +229,31 @@ export const TimersScreen: React.FC = () => {
 
   const handleOverrideMode = async (mode: "Auto" | "Manual", forceOn?: boolean, durationSec = 1800) => {
     if (!selectedActuator || isDisconnected) return;
+    const previous = selectedActuator;
+    setStatusMsg(null);
+    setActuators((prev) =>
+      replaceActuator(prev, applyOptimisticActuatorOverride(selectedActuator, mode, forceOn, durationSec))
+    );
     if (demoMode) {
-      setActuators((prev) =>
-        prev.map((a) =>
-          a.id === selectedActuator.id
-            ? {
-                ...a,
-                mode,
-                on: mode === "Manual" && forceOn !== undefined ? forceOn : a.on,
-                override:
-                  mode === "Manual"
-                    ? { active: true, on: forceOn ?? a.on, remainingSeconds: durationSec }
-                    : null,
-              }
-            : a
-        )
-      );
       return;
     }
     try {
       if (mode === "Auto") {
         await api.clearActuatorOverride(selectedActuator.id);
       } else {
-        await api.setActuatorOverride(selectedActuator.id, {
+        const updated = await api.setActuatorOverride(selectedActuator.id, {
           on: forceOn ?? selectedActuator.on,
           expiresInSeconds: durationSec,
         });
+        if (updated) {
+          setActuators((prev) => replaceActuator(prev, updated));
+        }
       }
-    } catch {
-      setStatusMsg("Override command failed");
+    } catch (error) {
+      setActuators((prev) => replaceActuator(prev, previous));
+      const message = formatApiError(error);
+      setStatusMsg(message);
+      showToast(message);
     }
   };
 
@@ -463,7 +463,7 @@ export const TimersScreen: React.FC = () => {
           <div style={{ display: "flex", flexDirection: "column", gap: 4, position: "relative" }}>
             {DEVICE_ORDER.map((dev) => {
               const Icon = dev.icon;
-              const act = actuators.find((a) => a.kind === dev.kind);
+              const act = findActuatorByKind(actuators, dev.kind);
               const isSelected = selectedDevice === dev.kind;
               const isManual = act?.mode?.toLowerCase() === "manual";
               const isOnline = act?.online !== false;
@@ -658,7 +658,7 @@ export const TimersScreen: React.FC = () => {
           </div>
 
           <div className="ter num" style={{ fontSize: 12 }}>
-            Relay {selectedActuator?.relayIndex ?? 1} ·{" "}
+            Relay {selectedActuator?.relayIndex ?? 0} ·{" "}
             {selectedActuator?.on ? "ON" : "OFF"} since {formatClock(serverClock)}
             {selectedDevicePreview?.nextChangeLabel
               ? ` · ${selectedDevicePreview.nextChangeLabel}`

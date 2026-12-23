@@ -684,13 +684,15 @@ button:disabled {
 
 /* Desktop System page (1280×800) */
 .main-content:has(.system-page) {
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .system-page {
-  height: 100%;
+  min-height: 100%;
+  height: auto;
   display: grid;
-  grid-template-rows: 168px 176px minmax(0, 1fr);
+  grid-template-rows: 168px 176px minmax(min-content, 1fr);
   gap: 12px;
 }
 
@@ -1015,6 +1017,16 @@ button:disabled {
   overflow: hidden;
 }
 
+.sys-panel.sys-topology {
+  overflow: hidden;
+}
+
+.sys-net-rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .sys-panel-head {
   display: flex;
   align-items: baseline;
@@ -1036,8 +1048,7 @@ button:disabled {
   white-space: nowrap;
 }
 
-.sys-device,
-.sys-net-row {
+.sys-device {
   display: flex;
   gap: 12px;
   border-top: 1px solid #1f2630;
@@ -1045,10 +1056,52 @@ button:disabled {
 }
 
 .sys-net-row {
-  padding: 6px 0;
-  flex: 1;
-  min-height: 0;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
   align-items: center;
+  column-gap: 12px;
+  border-top: 1px solid #1f2630;
+  padding: 12px 0;
+  min-height: 68px;
+  height: auto;
+  flex: none;
+}
+
+.sys-net-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sys-net-title,
+.sys-net-line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sys-net-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 18px;
+  color: #f5f7fa;
+}
+
+.sys-net-line {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: #9ba6b5;
+}
+
+.sys-net-line.dim {
+  color: #7a8596;
+}
+
+.sys-net-row .sys-pill {
+  justify-self: end;
+  align-self: center;
 }
 
 .sys-device.relay {
@@ -1195,7 +1248,8 @@ button:disabled {
 .sys-services-line {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px 16px;
+  align-items: center;
+  gap: 8px 16px;
   font-size: 12px;
   font-weight: 500;
   color: #9ba6b5;
@@ -1205,6 +1259,8 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .sys-svc-dot {
@@ -1232,4 +1288,43 @@ button:disabled {
 
 .sys-svc-dot.none {
   background: #7a8596;
+}
+
+.app-toast {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 80;
+  max-width: min(420px, calc(100vw - 48px));
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #8c2e28;
+  background: #2a1517;
+  color: #ffd0cc;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.app-toast-copy {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.app-toast-dismiss {
+  flex: none;
+  color: #ffb4ae;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+
+.ctrl-command-error {
+  font-size: 12px;
+  font-weight: 600;
+  color: #ff453a;
+  line-height: 1.4;
 }

@@ -389,6 +389,7 @@ export function staleMetricsLabel(
 
 export function actuatorChipLabel(kind: string, name: string): string {
   switch (kind) {
+    case "light":
     case "lights":
       return "Lights";
     case "pump":
