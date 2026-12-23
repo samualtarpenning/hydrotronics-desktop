@@ -58,6 +58,7 @@ import {
 } from "../utils/demoData";
 import { buildPreviewFromRules } from "../utils/timerPreview";
 import { toIsoDate } from "../utils/format";
+import { APP_VERSION, resolveUniversalServerVersion } from "../utils/updates";
 import { applyDashboardMetrics, mergeReadings } from "../utils/readingsNormalize";
 import { sortActuatorsByRelayIndex } from "../utils/actuators";
 import {
@@ -181,6 +182,7 @@ export interface AppContextValue {
   updateSettingsError: string | null;
   desktopUpdate: DesktopUpdateStatus;
   availableUpdateCount: number;
+  universalServerVersion: string | null;
   relayUpdating: boolean;
   focusUpdateTarget: string | null;
   setFocusUpdateTarget: (target: string | null) => void;
@@ -1131,6 +1133,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : notConnectedForMs,
   });
 
+  const universalServerVersion = resolveUniversalServerVersion({
+    serverVersion: systemStatus.serverVersion,
+    statusVersion: systemStatus.version,
+    inventory: updates.updateInventory,
+    connected: connectionStatus === "connected",
+    localVersion: APP_VERSION,
+  });
+
   const bannerVisible = shouldShowConnectionBanner(
     connectionStatus,
     demoMode && (init.conn === "offline" || init.conn === "unreachable" || init.conn === "auth")
@@ -1252,6 +1262,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateSettingsError: updates.updateSettingsError,
     desktopUpdate: updates.desktopUpdate,
     availableUpdateCount: updates.availableUpdateCount,
+    universalServerVersion,
     relayUpdating: updates.relayUpdating,
     focusUpdateTarget: updates.focusUpdateTarget ?? init.focusTarget,
     setFocusUpdateTarget: updates.setFocusUpdateTarget,

@@ -26,6 +26,7 @@ import { toFriendlyUpdateError } from "../utils/friendlyError";
 import {
   availableUpdateCount,
   currentJobTarget,
+  displayCurrentUpdateVersion,
   formatReleaseDate,
   formatUpdateClock,
   formatUpdateSize,
@@ -34,6 +35,7 @@ import {
   isCommitSha,
   isDesktopTarget,
   isInstallableUpdate,
+  isLegacyHealthCheckStage,
   isTerminalStage,
   isUnsupportedTarget,
   jobIsRunning,
@@ -43,6 +45,7 @@ import {
   sortInstallOrder,
   stageChipLabel,
   targetKind,
+  updatesCenterTargets,
 } from "../utils/updates";
 import { UpdateJobTargetDto, UpdateTargetDto } from "../types/api";
 
@@ -86,6 +89,7 @@ export const UpdatesScreen: React.FC = () => {
     restartDesktopApp,
     laterDesktopApp,
     installAnyway,
+    universalServerVersion,
   } = useApp();
 
   const [expanded, setExpanded] = useState<string | null>(
@@ -102,16 +106,16 @@ export const UpdatesScreen: React.FC = () => {
   const desktopReady = desktopUpdate.state === "ready";
 
   const available = useMemo(
-    () => (updateInventory?.targets ?? []).filter((item) => isInstallableUpdate(item)),
+    () => updatesCenterTargets(updateInventory?.targets).filter((item) => isInstallableUpdate(item)),
     [updateInventory]
   );
   const jobTargetIds = useMemo(
-    () => new Set((updateJob?.targets ?? []).map((item) => item.target)),
+    () => new Set(updatesCenterTargets(updateJob?.targets).map((item) => item.target)),
     [updateJob]
   );
   const upToDate = useMemo(
     () =>
-      (updateInventory?.targets ?? []).filter((item) => {
+      updatesCenterTargets(updateInventory?.targets).filter((item) => {
         if (jobTargetIds.has(item.target)) return false;
         if (desktopReady && isDesktopTarget(item.target)) return false;
         if (isUnsupportedTarget(item)) return true;
@@ -119,6 +123,9 @@ export const UpdatesScreen: React.FC = () => {
       }),
     [updateInventory, jobTargetIds, desktopReady]
   );
+  const visibleInventoryCount = updatesCenterTargets(updateInventory?.targets).length;
+  const currentVersionLabel = (fallback?: string | null) =>
+    displayCurrentUpdateVersion(universalServerVersion, fallback);
   const count = availableUpdateCount(updateInventory, desktopReady);
   const serverCount = serverInstallableTargets(updateInventory).length;
 
@@ -138,12 +145,14 @@ export const UpdatesScreen: React.FC = () => {
     ? formatUpdateClock(updateInventory.lastCheckedUtc, zone)
     : null;
 
-  const jobTargets = updateJob?.targets ?? [];
+  const jobTargets = updatesCenterTargets(updateJob?.targets);
   const doneCount = jobTargets.filter((item) => item.stage === "done").length;
   const failed = jobTargets.filter((item) => item.stage === "failed" || item.stage === "rolled-back");
   const current = currentJobTarget(updateJob);
   const serverRestarting =
-    current && targetKind(current.target) === "server" && (current.stage === "restarting" || current.stage === "health-check");
+    current &&
+    targetKind(current.target) === "server" &&
+    (current.stage === "restarting" || isLegacyHealthCheckStage(current.stage));
 
   let heroTitle = "Check for updates";
   let heroSub = "Not checked yet";
@@ -151,7 +160,7 @@ export const UpdatesScreen: React.FC = () => {
     heroTitle = count > 0 ? `${count} update${count === 1 ? "" : "s"} available` : "Check for updates";
     heroSub = "Checking…";
   } else if (running && updateJob) {
-    heroTitle = `Updating ${jobTargets.length} systems · ${doneCount} of ${jobTargets.length} done`;
+    heroTitle = `Updating ${jobTargets.length} system${jobTargets.length === 1 ? "" : "s"} · ${doneCount} of ${jobTargets.length} done`;
     heroSub = serverRestarting
       ? "The server is restarting — this usually takes about a minute. We'll reconnect automatically."
       : current
@@ -159,7 +168,7 @@ export const UpdatesScreen: React.FC = () => {
         : "You can keep using the app";
   } else if (updateJob && !running) {
     if (failed.length > 0) {
-      heroTitle = `${doneCount} of ${jobTargets.length} systems updated · ${failed.length} needs attention`;
+      heroTitle = `${doneCount} of ${jobTargets.length} system${jobTargets.length === 1 ? "" : "s"} updated · ${failed.length} needs attention`;
       heroSub = [
         updateJob.finishedUtc ? `Finished ${formatUpdateClock(updateJob.finishedUtc, zone)}` : null,
         failed[0] ? `${friendlySystemName(failed[0].target)} rolled back to ${formatUpdateVersion(failed[0].rolledBackTo || failed[0].fromVersion)}` : null,
@@ -168,7 +177,7 @@ export const UpdatesScreen: React.FC = () => {
         .filter(Boolean)
         .join(" · ");
     } else {
-      heroTitle = `All ${doneCount} systems updated`;
+      heroTitle = `All ${doneCount} system${doneCount === 1 ? "" : "s"} updated`;
       heroSub = updateJob.finishedUtc ? `Finished ${formatUpdateClock(updateJob.finishedUtc, zone)}` : "Updates finished";
     }
   } else if (!updateInventory?.lastCheckedUtc) {
@@ -176,7 +185,7 @@ export const UpdatesScreen: React.FC = () => {
     heroSub = "Not checked yet";
   } else if (count === 0) {
     heroTitle = "Everything is up to date";
-    heroSub = `Last checked ${lastChecked} · ${updateInventory.targets.length} systems`;
+    heroSub = `Last checked ${lastChecked} · ${visibleInventoryCount} system${visibleInventoryCount === 1 ? "" : "s"}`;
   } else {
     heroTitle = `${count} update${count === 1 ? "" : "s"} available`;
     heroSub = `Last checked ${lastChecked} · Delivered over local Wi-Fi`;
@@ -213,7 +222,7 @@ export const UpdatesScreen: React.FC = () => {
               </span>
             </div>
             <div className="upd-ver-row">
-              <span className={`cur ${versionClass(item.currentVersion)}`}>{formatUpdateVersion(item.currentVersion)}</span>
+              <span className={`cur ${versionClass(universalServerVersion)}`}>{currentVersionLabel(item.currentVersion)}</span>
               <ArrowRightIcon />
               <span className={`new ${versionClass(item.availableVersion)}`}>{formatUpdateVersion(item.availableVersion)}</span>
               {size && (
@@ -315,7 +324,7 @@ export const UpdatesScreen: React.FC = () => {
                 </>
               ) : failedRow ? (
                 <>
-                  <span className="cur">{formatUpdateVersion(row.fromVersion)}</span>
+                  <span className="cur">{currentVersionLabel(row.fromVersion)}</span>
                   <span className="sep">·</span>
                   <span>
                     Update to {formatUpdateVersion(row.toVersion)} didn't finish
@@ -324,7 +333,7 @@ export const UpdatesScreen: React.FC = () => {
                 </>
               ) : (
                 <>
-                  <span className="cur">{formatUpdateVersion(row.fromVersion)}</span>
+                  <span className="cur">{currentVersionLabel(row.fromVersion)}</span>
                   <ArrowRightIcon />
                   <span className="new">{formatUpdateVersion(row.toVersion)}</span>
                   {size && (
@@ -534,7 +543,7 @@ export const UpdatesScreen: React.FC = () => {
                     </span>
                   </div>
                   <div className="upd-ver-row">
-                    <span className="cur">{formatUpdateVersion(desktopUpdate.currentVersion)}</span>
+                    <span className="cur">{currentVersionLabel(desktopUpdate.currentVersion)}</span>
                     <ArrowRightIcon />
                     <span className="new">{formatUpdateVersion(desktopUpdate.availableVersion)}</span>
                     <span className="sep">·</span>
@@ -576,7 +585,7 @@ export const UpdatesScreen: React.FC = () => {
               >
                 <CheckCircleIcon size={18} color="#30D158" />
                 <span className="gt">Up to date</span>
-                <span className="gc">{upToDate.length} systems</span>
+                <span className="gc">{upToDate.length} system{upToDate.length === 1 ? "" : "s"}</span>
                 <span className="sp" />
                 <ChevronDownIcon size={14} />
               </button>
@@ -587,7 +596,7 @@ export const UpdatesScreen: React.FC = () => {
                       <TargetIcon target={item.target} size={14} />
                     </span>
                     <span className="nm">{friendlySystemName(item.target, item.displayName)}</span>
-                    <span className={`vs ${versionClass(item.currentVersion)}`}>{formatUpdateVersion(item.currentVersion)}</span>
+                    <span className={`vs ${versionClass(universalServerVersion)}`}>{currentVersionLabel(item.currentVersion)}</span>
                     {isUnsupportedTarget(item) ? (
                       <span className="upd-chip muted">Remote updates coming soon</span>
                     ) : (
@@ -623,6 +632,7 @@ export const UpdatesScreen: React.FC = () => {
       {confirmTargets && (
         <UpdateConfirmSheet
           targets={confirmTargets}
+          universalServerVersion={universalServerVersion}
           waitForPumps={waitForPumps}
           lightsOn={lightsOn}
           avoidWhileLightsOn={updateSettings.skipWhileActuatorsBusy}
@@ -632,7 +642,7 @@ export const UpdatesScreen: React.FC = () => {
             const ids = confirmTargets.map((item) => item.target).filter((id) => !isDesktopTarget(id));
             setConfirmTargets(null);
             setAnnounce("Update started");
-            void startUpdates(ids.length === serverCount ? "all" : ids, force || !waitForPumps);
+            void startUpdates(ids, force || !waitForPumps);
           }}
         />
       )}

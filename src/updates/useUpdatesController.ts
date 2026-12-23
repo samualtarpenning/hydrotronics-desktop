@@ -30,6 +30,7 @@ import {
   availableUpdateCount,
   DEFAULT_UPDATE_SETTINGS,
   isDesktopTarget,
+  isUpdatesCenterTarget,
   jobIsRunning,
   relayControllerUpdating,
   serverInstallableTargets,
@@ -103,7 +104,9 @@ export function useUpdatesController(opts: {
   const availableCount = unavailable
     ? 0
     : jobIsRunning(session.job)
-      ? session.job!.targets.filter((item) => item.stage !== "done" && item.stage !== "skipped").length
+      ? session.job!.targets.filter(
+          (item) => isUpdatesCenterTarget(item.target) && item.stage !== "done" && item.stage !== "skipped"
+        ).length
       : availableUpdateCount(inventory, desktopReady);
   const relayUpdating = relayControllerUpdating(session.job);
 
@@ -196,9 +199,9 @@ export function useUpdatesController(opts: {
       }
       const serverTargets =
         targets === "all"
-          ? "all"
-          : targets.filter((target) => !isDesktopTarget(target));
-      if (serverTargets !== "all" && serverTargets.length === 0) {
+          ? serverInstallableTargets(inventory).map((item) => item.target)
+          : targets.filter((target) => !isDesktopTarget(target) && isUpdatesCenterTarget(target));
+      if (serverTargets.length === 0) {
         if (window.hydrotronics?.downloadDesktopUpdate) {
           setDesktopUpdate(await window.hydrotronics.downloadDesktopUpdate());
         }
@@ -209,7 +212,7 @@ export function useUpdatesController(opts: {
       const job = await api.getUpdateJob(accepted.jobId);
       setSession(applyJobSnapshot(EMPTY_UPDATE_JOB_SESSION, job));
     },
-    [api, demoMode]
+    [api, demoMode, inventory]
   );
 
   const cancelUpdates = useCallback(async () => {
@@ -315,7 +318,11 @@ export function useUpdatesController(opts: {
 
   const installAnyway = useCallback(async () => {
     const remaining = sessionRef.current.job?.targets
-      .filter((item) => item.stage === "waiting-safe-state" || item.stage === "queued")
+      .filter(
+        (item) =>
+          isUpdatesCenterTarget(item.target) &&
+          (item.stage === "waiting-safe-state" || item.stage === "queued")
+      )
       .map((item) => item.target);
     if (!remaining || remaining.length === 0) return;
     await startUpdates(remaining, true);

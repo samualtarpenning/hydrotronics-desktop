@@ -25,6 +25,13 @@ export function formatServerVersion(raw: string | null | undefined): string {
   return `Server v${cleaned}`;
 }
 
+/** User-visible universal version, e.g. "v4.6.0". Unknown values render as "v—". */
+export function formatUniversalVersion(raw: string | null | undefined): string {
+  if (!raw || !raw.trim()) return "v—";
+  const cleaned = raw.trim().split("+")[0].replace(/^v/i, "");
+  return cleaned ? `v${cleaned}` : "v—";
+}
+
 /**
  * Formats a Date into 12-hour time like "12:28 PM".
  */

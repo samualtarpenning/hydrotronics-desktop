@@ -4,6 +4,7 @@ import {
   formatBytes,
   formatServerVersion,
   formatTempF,
+  formatUniversalVersion,
 } from "../src/utils/format";
 
 describe("format utils", () => {
@@ -18,6 +19,13 @@ describe("format utils", () => {
     expect(formatServerVersion("1.0.0+e24cf2bf")).toBe("Server v1.0.0");
     expect(formatServerVersion("v2.3.1+abcdef")).toBe("Server v2.3.1");
     expect(formatServerVersion("")).toBe("Server v—");
+  });
+
+  it("formats the universal displayed version as vX.Y.Z", () => {
+    expect(formatUniversalVersion("4.6.0")).toBe("v4.6.0");
+    expect(formatUniversalVersion("v4.5.2+e24cf2bf")).toBe("v4.5.2");
+    expect(formatUniversalVersion("")).toBe("v—");
+    expect(formatUniversalVersion(null)).toBe("v—");
   });
 
   it("formats bytes nicely", () => {

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import { UpdateTargetDto } from "../types/api";
 import {
+  displayCurrentUpdateVersion,
   formatUpdateSize,
   formatUpdateVersion,
   friendlySystemName,
@@ -12,13 +13,23 @@ import { ShieldCheckIcon } from "./Icons";
 
 export const UpdateConfirmSheet: React.FC<{
   targets: UpdateTargetDto[];
+  universalServerVersion?: string | null;
   waitForPumps: boolean;
   lightsOn: boolean;
   avoidWhileLightsOn: boolean;
   onWaitForPumps: (value: boolean) => void;
   onCancel: () => void;
   onConfirm: (force: boolean) => void;
-}> = ({ targets, waitForPumps, lightsOn, avoidWhileLightsOn, onWaitForPumps, onCancel, onConfirm }) => {
+}> = ({
+  targets,
+  universalServerVersion,
+  waitForPumps,
+  lightsOn,
+  avoidWhileLightsOn,
+  onWaitForPumps,
+  onCancel,
+  onConfirm,
+}) => {
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const ordered = sortInstallOrder(targets.map((t) => t.target))
     .map((id) => targets.find((t) => t.target === id)!)
@@ -46,13 +57,13 @@ export const UpdateConfirmSheet: React.FC<{
       >
         <h2 id="upd-confirm-title">{title}</h2>
         <ol>
-          {ordered.map((item, index) => {
+          {ordered.map((item) => {
             const last = targetKind(item.target) === "server" ? " · last" : "";
             const size = formatUpdateSize(item.sizeBytes);
             const offline = !item.online ? " · Offline · will update when it reconnects" : "";
             return (
               <li key={item.target}>
-                {index + 1} · {friendlySystemName(item.target)} — {formatUpdateVersion(item.currentVersion)} →{" "}
+                {friendlySystemName(item.target)} — {displayCurrentUpdateVersion(universalServerVersion, item.currentVersion)} →{" "}
                 {formatUpdateVersion(item.availableVersion)}
                 {size ? ` · ${size}` : ""}
                 {last}
@@ -79,7 +90,7 @@ export const UpdateConfirmSheet: React.FC<{
           </span>
         </label>
         {lightsOn && avoidWhileLightsOn && (
-          <div className="upd-sheet-note">Lights are on. Updating now will briefly restart the relay controller.</div>
+          <div className="upd-sheet-note">Lights are on. Choose Install anyway to start now.</div>
         )}
         <button type="button" className="upd-anyway" onClick={() => onConfirm(true)}>
           Install anyway

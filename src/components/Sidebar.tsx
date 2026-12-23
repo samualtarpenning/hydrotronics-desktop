@@ -1,6 +1,7 @@
 import React from "react";
 import { useApp } from "../context/AppContext";
 import { ScreenId } from "../types/api";
+import { formatUniversalVersion } from "../utils/format";
 import {
   AlarmsIcon,
   ControlsIcon,
@@ -60,10 +61,8 @@ function alarmBadgeLabel(count: number): string {
   return count > 9 ? "9+" : String(count);
 }
 
-const APP_VERSION = "1.0.0";
-
 export const Sidebar: React.FC = () => {
-  const { screen, setScreen, activeUnackCount, availableUpdateCount } = useApp();
+  const { screen, setScreen, activeUnackCount, availableUpdateCount, universalServerVersion } = useApp();
 
   return (
     <aside className="sidebar">
@@ -112,7 +111,7 @@ export const Sidebar: React.FC = () => {
         ))}
       </nav>
 
-      <div className="sidebar-footnote">Hydrotronics Desktop · v{APP_VERSION}</div>
+      <div className="sidebar-footnote">Hydrotronics Desktop · {formatUniversalVersion(universalServerVersion)}</div>
     </aside>
   );
 };

@@ -10,12 +10,13 @@ export const UpdateStages: React.FC<{
   const stages = STEPPER_STAGES.filter(
     (item) => item.id !== "waiting-safe-state" || stage === "waiting-safe-state"
   );
+  const finished = stage === "done" || stage === "succeeded";
 
   return (
     <div className="upd-stages" aria-hidden="true">
       {stages.map((item, i) => {
         const idx = stepperIndex(item.id);
-        const past = current > idx || stage === "done";
+        const past = current > idx || finished;
         const now = current === idx;
         let label = item.label;
         if (now && item.id === "downloading" && percent != null) label = `Downloading ${Math.round(percent)}%`;

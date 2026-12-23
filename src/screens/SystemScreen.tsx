@@ -182,6 +182,7 @@ export const SystemScreen: React.FC = () => {
     settings,
     setScreen,
     setFocusUpdateTarget,
+    universalServerVersion,
   } = useApp();
 
   const openUpdates = (target: string) => {
@@ -207,8 +208,8 @@ export const SystemScreen: React.FC = () => {
         : "—";
   const tlsActive = isHttpsUrl(displayApiBaseUrl);
 
-  const versionHero = formatVersionHero(systemStatus.serverVersion || systemStatus.version);
-  const buildMeta = extractBuildMetadata(systemStatus.serverVersion || systemStatus.version);
+  const versionHero = formatVersionHero(universalServerVersion);
+  const buildMeta = extractBuildMetadata(universalServerVersion || systemStatus.serverVersion || systemStatus.version);
   const healthPill = overallHealthPill(systemStatus.overallHealth);
   const uptimeSeconds = resolveUptimeSeconds(systemStatus);
   const started = resolveStartedUtc(systemStatus, serverClock, uptimeSeconds);
