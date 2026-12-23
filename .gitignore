@@ -9,3 +9,4 @@ renders/
 *.log
 .DS_Store
 Thumbs.db
+/.vs
