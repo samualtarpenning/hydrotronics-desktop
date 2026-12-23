@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, ApiNetworkError, ApiTimeoutError } from "../src/services/apiClient";
-import { toFriendlyError } from "../src/utils/friendlyError";
+import {
+  confirmConnectionLostError,
+  confirmOppositeError,
+  confirmTimeoutError,
+  relayOfflineError,
+  toFriendlyError,
+} from "../src/utils/friendlyError";
 
 describe("toFriendlyError", () => {
   it("maps gateway failures and timeouts without using the response body", () => {
@@ -64,5 +70,21 @@ describe("toFriendlyError", () => {
     expect(friendly.message).not.toContain("raw-body");
     expect(friendly.code).toBe("HTTP 500");
     spy.mockRestore();
+  });
+
+  it("builds local confirmation errors without transport names", () => {
+    const at = new Date("2026-12-22T19:31:00-06:00");
+    expect(confirmTimeoutError(at)).toEqual(
+      expect.objectContaining({
+        kind: "confirm_timeout",
+        message: "The relay didn't confirm the change. Try again.",
+        code: "No confirmation after 8 s",
+        canRetry: true,
+      })
+    );
+    expect(confirmOppositeError("Lights", false, at).message).toBe("Lights turned off instead of on. Try again.");
+    expect(confirmConnectionLostError(at).code).toBe("No confirmation · connection lost");
+    expect(relayOfflineError(at).message).toBe("The relay node is offline. The change wasn't applied.");
+    expect(JSON.stringify(confirmTimeoutError(at))).not.toMatch(/signalr|cloudflare|esp8266/i);
   });
 });

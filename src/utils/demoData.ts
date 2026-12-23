@@ -17,6 +17,8 @@ import {
 export const DEMO_NOW_TIMERS = new Date("2026-12-22T12:28:00-06:00");
 export const DEMO_NOW_VIDEO = new Date("2026-12-22T18:42:18-06:00");
 export const DEMO_NOW_CONTROLS = new Date("2026-12-22T18:56:00-06:00");
+export const DEMO_NOW_PENDING = new Date(2026, 11, 22, 19, 31, 0);
+export const DEMO_NOW_TIMEOUT = new Date(2026, 11, 22, 19, 32, 0);
 export const DEMO_LAST_CONNECTED = new Date("2026-12-22T18:52:00-06:00");
 
 export const DEMO_SYSTEM_STATUS: SystemStatusDto = {
@@ -110,6 +112,72 @@ export const DEMO_READINGS: CurrentReadingsDto = {
   airQualityPercentOfBaseline: 102.3,
   airQualityAdvisoryState: "Normal",
 };
+
+export const DEMO_PENDING_ACTUATORS: ActuatorDto[] = [
+  {
+    id: "act-lights",
+    deviceId: "esp-01",
+    kind: "lights",
+    name: "Lights",
+    relayIndex: 0,
+    on: false,
+    online: true,
+    mode: "manual",
+    source: "Override",
+    reason: "Manual override.",
+    turnedOnAt: null,
+    override: { on: false, remainingSeconds: 1200, untilAuto: false },
+  },
+  {
+    id: "act-pump",
+    deviceId: "esp-01",
+    kind: "pump",
+    name: "Pumps",
+    relayIndex: 1,
+    on: false,
+    online: true,
+    mode: "manual",
+    source: "Override",
+    reason: "Manual override.",
+    turnedOnAt: null,
+    override: { on: false, remainingSeconds: 900, untilAuto: false },
+  },
+  {
+    id: "act-fan",
+    deviceId: "esp-01",
+    kind: "fan",
+    name: "Fans",
+    relayIndex: 2,
+    on: true,
+    online: true,
+    mode: "manual",
+    source: "Override",
+    reason: "Manual override.",
+    turnedOnAt: "2026-12-22T18:10:00Z",
+    override: { on: true, remainingSeconds: 1440, untilAuto: false },
+  },
+  {
+    id: "act-exhaust",
+    deviceId: "esp-01",
+    kind: "exhaust",
+    name: "Exhaust",
+    relayIndex: 3,
+    on: false,
+    online: false,
+    mode: "manual",
+    source: "Override",
+    reason: "Relay node is offline.",
+    turnedOnAt: null,
+    override: { on: false, remainingSeconds: 720, untilAuto: false },
+  },
+];
+
+export const DEMO_TIMEOUT_ACTUATORS: ActuatorDto[] = [
+  { ...DEMO_PENDING_ACTUATORS[0] },
+  { ...DEMO_PENDING_ACTUATORS[1] },
+  { ...DEMO_PENDING_ACTUATORS[2], on: true, reason: "Manual override." },
+  { ...DEMO_PENDING_ACTUATORS[3] },
+];
 
 export const DEMO_ACTUATORS: ActuatorDto[] = [
   {
