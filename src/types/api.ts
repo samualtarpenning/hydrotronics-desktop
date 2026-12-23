@@ -25,6 +25,23 @@ export interface DesktopConfig {
   apiKey?: string;
 }
 
+/** Wire shape of GET /api/readings/current and SignalR ReadingsReceived. */
+export interface ReadingDto {
+  deviceId?: string | null;
+  metric: string;
+  value: number | null;
+  unit?: string | null;
+  recordedAt?: string | null;
+  recordedAtUtc?: string | null;
+  quality?: string | null;
+  derived?: boolean;
+  installed?: boolean;
+  smoothedValue?: number | null;
+  baseline24h?: number | null;
+  percentOfBaseline?: number | null;
+  advisoryState?: "Calibrating" | "Normal" | "Elevated" | string | null;
+}
+
 export interface SensorReadingDto {
   metric: string;
   value: number | null;
@@ -32,13 +49,51 @@ export interface SensorReadingDto {
   status?: "ok" | "warning" | "critical" | "offline" | "not_installed" | string;
   installed?: boolean;
   recordedAtUtc?: string;
-  // Additive MQ135 Air Quality fields
   smoothedValue?: number | null;
   baseline24h?: number | null;
   percentOfBaseline?: number | null;
   advisoryState?: "Calibrating" | "Normal" | "Elevated" | string | null;
 }
 
+export interface DashboardMetricDto {
+  metric: string;
+  installed: boolean;
+  value?: number | null;
+  unit?: string | null;
+  displayUnit?: string | null;
+  status?: string | null;
+  direction?: string | null;
+  target?: number | null;
+  rangeLow?: number | null;
+  rangeHigh?: number | null;
+  warnLow?: number | null;
+  warnHigh?: number | null;
+  critLow?: number | null;
+  critHigh?: number | null;
+  recordedAt?: string | null;
+  quality?: string | null;
+  derived?: boolean;
+  smoothedValue?: number | null;
+  baseline24h?: number | null;
+  percentOfBaseline?: number | null;
+  advisoryState?: string | null;
+}
+
+export interface DashboardResponse {
+  generatedAt?: string;
+  time?: SystemTimeDto | null;
+  serverVersion?: string | null;
+  activeStage?: string | null;
+  dayPhase?: string | null;
+  overallStatus?: string | null;
+  overallStatusText?: string | null;
+  metrics: DashboardMetricDto[];
+  readings: ReadingDto[];
+  actuators: ActuatorDto[];
+  activeAlerts: AlertDto[];
+}
+
+/** UI-facing snapshot after normalizing the live readings array. */
 export interface CurrentReadingsDto {
   recordedAtUtc?: string;
   airTempC?: number | null;
@@ -53,13 +108,18 @@ export interface CurrentReadingsDto {
   airQualityPercentOfBaseline?: number | null;
   airQualityAdvisoryState?: "Calibrating" | "Normal" | "Elevated" | string | null;
   sensors?: SensorReadingDto[];
+  byMetric?: Record<string, ReadingDto>;
+  installed?: Record<string, boolean>;
 }
 
 export interface ActuatorOverrideDto {
-  active?: boolean;
   on?: boolean;
-  expiresAtUtc?: string | null;
+  endsAt?: string | null;
   remainingSeconds?: number | null;
+  untilAuto?: boolean;
+  /** Legacy demo/compat fields. */
+  active?: boolean;
+  expiresAtUtc?: string | null;
   reason?: string | null;
 }
 
@@ -75,10 +135,23 @@ export interface ActuatorDto {
   reason?: string;
   turnedOnAt?: string | null;
   maxRunSeconds?: number | null;
-  timer?: { remainingSeconds?: number; expiresAtUtc?: string } | null;
-  mode: "Auto" | "Manual" | string;
+  timer?: {
+    remainingSeconds?: number;
+    expiresAtUtc?: string;
+    endsAt?: string | null;
+    kind?: string;
+    enabled?: boolean;
+    untilAuto?: boolean;
+  } | null;
+  mode: "Auto" | "Manual" | "auto" | "manual" | string;
   override?: ActuatorOverrideDto | null;
-  cycle?: { onMinutes?: number; offMinutes?: number } | null;
+  cycle?: {
+    onMinutes?: number;
+    offMinutes?: number;
+    phase?: string | null;
+    remainingSeconds?: number;
+    nextChangeAt?: string | null;
+  } | null;
   held?: boolean;
   heldReason?: string | null;
 }
@@ -177,12 +250,23 @@ export interface HistoryPointDto {
   max?: number | null;
 }
 
+export interface HistoryResponseDto {
+  metric?: string;
+  bucket?: string;
+  sensorInstalled?: boolean;
+  range?: string;
+  points?: HistoryPointDto[];
+}
+
 export interface SystemTimeDto {
   utcNow: string;
   localNow?: string;
   timezone: string;
   ntpEnabled: boolean;
   ntpSynced?: boolean;
+  timeSource?: string;
+  serverUtc?: string;
+  timeZoneId?: string;
 }
 
 export interface SystemDeviceDto {
@@ -206,6 +290,7 @@ export interface SystemServiceDto {
 
 export interface SystemStatusDto {
   version: string;
+  serverVersion?: string;
   serverTimeUtc: string;
   timezone?: string;
   uptimeSeconds?: number;

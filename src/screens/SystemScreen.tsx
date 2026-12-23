@@ -176,8 +176,8 @@ export const SystemScreen: React.FC = () => {
   const hubPath = hubPathFromUrl(displaySignalrHubUrl);
   const tlsActive = isHttpsUrl(displayApiBaseUrl);
 
-  const versionHero = formatVersionHero(systemStatus.version);
-  const buildMeta = extractBuildMetadata(systemStatus.version);
+  const versionHero = formatVersionHero(systemStatus.serverVersion || systemStatus.version);
+  const buildMeta = extractBuildMetadata(systemStatus.serverVersion || systemStatus.version);
   const healthPill = overallHealthPill(systemStatus.overallHealth);
   const uptimeSeconds = resolveUptimeSeconds(systemStatus);
   const started = resolveStartedUtc(systemStatus, serverClock, uptimeSeconds);
@@ -331,7 +331,7 @@ export const SystemScreen: React.FC = () => {
         <section className={`card sys-card${stale ? " stale" : ""}`}>
           <header className="sys-card-head">
             <CpuIcon size={16} color="#7A8596" />
-            <span>CPU · SERVER PI</span>
+            <span>CPU · SERVER</span>
             <span className="sys-card-meta num">{hostMeta}</span>
           </header>
           <div className="sys-metric-row">
@@ -358,7 +358,7 @@ export const SystemScreen: React.FC = () => {
         <section className={`card sys-card${stale ? " stale" : ""}`}>
           <header className="sys-card-head">
             <MemoryIcon size={16} color="#7A8596" />
-            <span>MEMORY · SERVER PI</span>
+            <span>MEMORY · SERVER</span>
             <span className="sys-card-meta num">{hostMeta}</span>
           </header>
           <div className="sys-metric-row">
@@ -384,7 +384,7 @@ export const SystemScreen: React.FC = () => {
         <section className={`card sys-card${stale ? " stale" : ""}`}>
           <header className="sys-card-head">
             <DiskIcon size={16} color="#7A8596" />
-            <span>DISK · SERVER PI</span>
+            <span>DISK · SERVER</span>
             <span className="sys-card-meta num">{hostMeta}</span>
           </header>
           <div className="sys-metric-row">
@@ -431,7 +431,7 @@ export const SystemScreen: React.FC = () => {
               </div>
               <div className="sys-device-body">
                 <div className="sys-device-title-row">
-                  <div className="sys-device-name">ESP8266 4-Relay Controller</div>
+                  <div className="sys-device-name">4-Relay Controller</div>
                   {relayOnline == null ? (
                     <span className="sys-pill tone-none">NO STATUS</span>
                   ) : (
@@ -482,7 +482,7 @@ export const SystemScreen: React.FC = () => {
             </div>
             <div className="sys-device-body">
               <div className="sys-device-title-row">
-                <div className="sys-device-name">ESP8266 Sensor Board</div>
+                <div className="sys-device-name">Sensor Board</div>
                 {sensorOnline == null ? (
                   <span className="sys-pill tone-none">NO STATUS</span>
                 ) : (
@@ -534,7 +534,7 @@ export const SystemScreen: React.FC = () => {
             </div>
             <div className="sys-device-body">
               <div className="sys-device-title-row">
-                <div className="sys-device-name">Camera Pi · mediamtx + rpicam</div>
+                <div className="sys-device-name">Camera · live stream</div>
                 {cameraConfig ? (
                   <span className={`sys-pill ${cameraConfig.enabled ? "tone-stream" : "tone-none"}`}>
                     {cameraConfig.enabled ? "STREAM READY" : "DISABLED"}
@@ -588,7 +588,7 @@ export const SystemScreen: React.FC = () => {
 
           <TopologyRow
             icon={<WifiIcon size={16} color="#9BA6B5" />}
-            title="Server Pi uplink"
+            title="Server uplink"
             line2={[hostIp, systemStatus.wifiSsid].filter(Boolean).join(" · ") || "Status not available"}
             line3={
               systemStatus.wifiSignalDbm != null

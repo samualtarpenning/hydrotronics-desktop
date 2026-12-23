@@ -47,7 +47,7 @@ export const Header: React.FC = () => {
         </div>
 
         <div className="header-pill version num">
-          {formatServerVersion(systemStatus.version)}
+          {formatServerVersion(systemStatus.serverVersion || systemStatus.version)}
         </div>
 
         <div className="header-divider" />

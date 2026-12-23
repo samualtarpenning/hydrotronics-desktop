@@ -20,9 +20,9 @@ export function applyOptimisticActuatorOverride(
     mode: "Manual",
     on: nextOn,
     override: {
-      active: true,
       on: nextOn,
       remainingSeconds: expiresInSeconds,
+      untilAuto: false,
     },
   };
 }

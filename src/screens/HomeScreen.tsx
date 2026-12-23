@@ -1,78 +1,160 @@
 import React from "react";
 import { useApp } from "../context/AppContext";
-import { formatClock, formatTempF } from "../utils/format";
+import { DashboardMetricDto } from "../types/api";
+import { celsiusToFahrenheit, formatClock, formatTempF } from "../utils/format";
+import { canonicalMetric, isMetricInstalled } from "../utils/readingsNormalize";
 import { ExhaustIcon, FanIcon, LightsIcon, PumpIcon } from "../components/Icons";
 
-export const HomeScreen: React.FC = () => {
-  const { readings, actuators, serverClock, setScreen } = useApp();
+function findMetric(metrics: DashboardMetricDto[], name: string): DashboardMetricDto | undefined {
+  const key = canonicalMetric(name);
+  return metrics.find((item) => canonicalMetric(item.metric) === key);
+}
 
-  const humHigh = (readings.humidityPct ?? 0) > 70;
-  const aqAdvisory = readings.airQualityAdvisoryState ?? "Normal";
-  const aqPct = readings.airQualityPercentOfBaseline;
+function formatBound(value: number | null | undefined, temperature: boolean): string | null {
+  if (value == null || !Number.isFinite(value)) return null;
+  return temperature ? celsiusToFahrenheit(value).toFixed(0) : String(value);
+}
+
+function targetText(
+  metric: DashboardMetricDto | undefined,
+  fallback: string,
+  unit: string,
+  temperature = false
+): string {
+  const low = formatBound(metric?.rangeLow, temperature);
+  const high = formatBound(metric?.rangeHigh, temperature);
+  if (low && high) return `Target ${low}–${high} ${unit}`;
+  if (metric?.target != null) {
+    const target = formatBound(metric.target, temperature);
+    return target ? `Target ${target} ${unit}` : fallback;
+  }
+  return fallback;
+}
+
+function statusFromMetric(
+  metric: DashboardMetricDto | undefined,
+  hasValue: boolean,
+  fallbackOk: string
+): { status: string; statusClass: string } {
+  const raw = metric?.status?.trim();
+  if (raw) {
+    const lower = raw.toLowerCase();
+    if (lower === "ok" || lower === "normal" || lower === "within") {
+      return { status: "OK", statusClass: "ok" };
+    }
+    if (lower.includes("crit")) return { status: raw.toUpperCase(), statusClass: "danger" };
+    if (lower.includes("warn") || lower === "high" || lower === "low") {
+      return { status: raw.toUpperCase(), statusClass: "amber" };
+    }
+    return { status: raw, statusClass: "ter" };
+  }
+  if (!hasValue) return { status: "Offline", statusClass: "ter" };
+  return { status: fallbackOk, statusClass: fallbackOk === "OK" ? "ok" : "amber" };
+}
+
+export const HomeScreen: React.FC = () => {
+  const { readings, dashboardMetrics, actuators, serverClock, setScreen } = useApp();
+
+  const tempMetric = findMetric(dashboardMetrics, "temperature");
+  const humMetric = findMetric(dashboardMetrics, "humidity");
+  const vpdMetric = findMetric(dashboardMetrics, "vpd");
+  const phMetric = findMetric(dashboardMetrics, "ph");
+  const aqMetric = findMetric(dashboardMetrics, "airQuality");
+  const ecMetric = findMetric(dashboardMetrics, "ec");
+
+  const tempInstalled = tempMetric ? tempMetric.installed : isMetricInstalled(readings, "temperature", true);
+  const humInstalled = humMetric ? humMetric.installed : isMetricInstalled(readings, "humidity", true);
+  const vpdInstalled = vpdMetric ? vpdMetric.installed : isMetricInstalled(readings, "vpd", true);
+  const phInstalled = phMetric ? phMetric.installed : isMetricInstalled(readings, "ph", true);
+  const aqInstalled = aqMetric ? aqMetric.installed : isMetricInstalled(readings, "airQuality", true);
+  const ecInstalled = ecMetric ? ecMetric.installed : isMetricInstalled(readings, "ec", readings.ecMsCm != null);
+
+  const humHighBound = humMetric?.warnHigh ?? humMetric?.rangeHigh ?? 70;
+  const humHigh = (readings.humidityPct ?? 0) > humHighBound;
+  const aqAdvisory = readings.airQualityAdvisoryState ?? aqMetric?.advisoryState ?? "Normal";
+  const aqPct = readings.airQualityPercentOfBaseline ?? aqMetric?.percentOfBaseline;
+
+  const tempStatus = statusFromMetric(tempMetric, readings.airTempC != null, "OK");
+  const humStatus = statusFromMetric(humMetric, readings.humidityPct != null, humHigh ? "HIGH" : "OK");
+  const vpdStatus = statusFromMetric(vpdMetric, readings.vpdKpa != null, "OK");
+  const phStatus = statusFromMetric(phMetric, readings.ph != null, "OK");
 
   const metricCards = [
     {
       label: "Air temp",
-      value: formatTempF(readings.airTempC),
-      unit: "°F",
-      status: readings.airTempC != null ? "OK" : "Offline",
-      statusClass: readings.airTempC != null ? "ok" : "ter",
-      sub: "Target 65–75 °F · Fruiting",
-      installed: true,
+      value: tempInstalled ? formatTempF(readings.airTempC) : "Not installed",
+      unit: tempInstalled ? "°F" : "",
+      status: tempInstalled ? tempStatus.status : "Not installed",
+      statusClass: tempInstalled ? tempStatus.statusClass : "ter",
+      sub: tempInstalled ? `${targetText(tempMetric, "Target 65–75 °F · Fruiting", "°F", true)}` : "Sensor not installed",
+      installed: tempInstalled,
     },
     {
       label: "Humidity",
-      value: readings.humidityPct != null ? Math.round(readings.humidityPct).toString() : "—",
-      unit: "%",
-      status: readings.humidityPct == null ? "Offline" : humHigh ? "HIGH" : "OK",
-      statusClass: readings.humidityPct == null ? "ter" : humHigh ? "amber" : "ok",
-      sub: "Target 50–70 % · Fruiting",
-      installed: true,
+      value: !humInstalled
+        ? "Not installed"
+        : readings.humidityPct != null
+          ? Math.round(readings.humidityPct).toString()
+          : "—",
+      unit: humInstalled ? "%" : "",
+      status: humInstalled ? humStatus.status : "Not installed",
+      statusClass: humInstalled ? humStatus.statusClass : "ter",
+      sub: humInstalled ? targetText(humMetric, "Target 50–70 % · Fruiting", "%") : "Sensor not installed",
+      installed: humInstalled,
     },
     {
       label: "VPD",
-      value: readings.vpdKpa != null ? readings.vpdKpa.toFixed(2) : "—",
-      unit: "kPa",
-      status: readings.vpdKpa != null ? "OK" : "Offline",
-      statusClass: readings.vpdKpa != null ? "ok" : "ter",
-      sub: "Target 0.5–1.1 kPa",
-      installed: true,
+      value: !vpdInstalled ? "Not installed" : readings.vpdKpa != null ? readings.vpdKpa.toFixed(2) : "—",
+      unit: vpdInstalled ? "kPa" : "",
+      status: vpdInstalled ? vpdStatus.status : "Not installed",
+      statusClass: vpdInstalled ? vpdStatus.statusClass : "ter",
+      sub: vpdInstalled ? targetText(vpdMetric, "Target 0.5–1.1 kPa", "kPa") : "Sensor not installed",
+      installed: vpdInstalled,
     },
     {
       label: "pH",
-      value: readings.ph != null ? readings.ph.toFixed(1) : "—",
-      unit: "pH",
-      status: readings.ph != null ? "OK" : "Offline",
-      statusClass: readings.ph != null ? "ok" : "ter",
-      sub: "Target 5.5–6.2 pH",
-      installed: true,
+      value: !phInstalled ? "Not installed" : readings.ph != null ? readings.ph.toFixed(1) : "—",
+      unit: phInstalled ? "pH" : "",
+      status: phInstalled ? phStatus.status : "Not installed",
+      statusClass: phInstalled ? phStatus.statusClass : "ter",
+      sub: phInstalled ? targetText(phMetric, "Target 5.5–6.2 pH", "pH") : "Sensor not installed",
+      installed: phInstalled,
     },
     {
       label: "Air quality (MQ135)",
-      value:
-        readings.airQualitySmoothed != null
+      value: !aqInstalled
+        ? "Not installed"
+        : readings.airQualitySmoothed != null
           ? Math.round(readings.airQualitySmoothed).toString()
           : readings.airQualityRaw != null
             ? Math.round(readings.airQualityRaw).toString()
             : "—",
-      unit: aqPct != null ? `(${aqPct.toFixed(0)}% vs 24h)` : "idx",
-      status: aqAdvisory,
-      statusClass:
-        aqAdvisory === "Elevated" ? "amber" : aqAdvisory === "Calibrating" ? "acc" : "ok",
-      sub:
-        readings.airQualityBaseline24h != null
+      unit: aqInstalled ? (aqPct != null ? `(${aqPct.toFixed(0)}% vs 24h)` : "idx") : "",
+      status: aqInstalled ? aqAdvisory : "Not installed",
+      statusClass: !aqInstalled
+        ? "ter"
+        : aqAdvisory === "Elevated"
+          ? "amber"
+          : aqAdvisory === "Calibrating"
+            ? "acc"
+            : "ok",
+      sub: !aqInstalled
+        ? "Sensor not installed"
+        : readings.airQualityBaseline24h != null
           ? `5m median · 24h base ${Math.round(readings.airQualityBaseline24h)}`
           : "5m rolling median",
-      installed: true,
+      installed: aqInstalled,
     },
     {
       label: "EC / Water temp",
-      value: readings.ecMsCm != null ? readings.ecMsCm.toFixed(2) : "Not installed",
-      unit: readings.ecMsCm != null ? "mS/cm" : "",
-      status: readings.ecMsCm != null ? "OK" : "Not installed",
+      value: ecInstalled && readings.ecMsCm != null ? readings.ecMsCm.toFixed(2) : "Not installed",
+      unit: ecInstalled && readings.ecMsCm != null ? "mS/cm" : "",
+      status: ecInstalled && readings.ecMsCm != null ? "OK" : "Not installed",
       statusClass: "ter",
-      sub: "Optional reservoir probe",
-      installed: readings.ecMsCm != null,
+      sub: ecInstalled
+        ? targetText(ecMetric, "Optional reservoir probe", "mS/cm")
+        : "Optional reservoir probe",
+      installed: Boolean(ecInstalled && readings.ecMsCm != null),
     },
   ];
 
@@ -122,7 +204,6 @@ export const HomeScreen: React.FC = () => {
         ))}
       </div>
 
-      {/* Active Relays Summary */}
       <section className="card" style={{ padding: 18 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
           <div>

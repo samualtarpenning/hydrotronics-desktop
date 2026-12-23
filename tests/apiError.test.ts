@@ -11,12 +11,12 @@ describe("formatApiError", () => {
         type: "https://tools.ietf.org/html/rfc7231#section-6.6.1",
         title: "Relay command failed",
         status: 500,
-        detail: "ESP8266 did not acknowledge the override.",
+        detail: "Controller did not acknowledge the override.",
       })
     );
 
     expect(formatApiError(error)).toBe(
-      "Relay command failed: ESP8266 did not acknowledge the override."
+      "Relay command failed: Controller did not acknowledge the override."
     );
   });
 

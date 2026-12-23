@@ -62,7 +62,7 @@ export const ControlsScreen: React.FC = () => {
                 <div>
                   <h2 style={{ fontSize: 18, fontWeight: 600 }}>{act.name}</h2>
                   <div className="ter" style={{ fontSize: 12 }}>
-                    Relay {act.relayIndex} · ESP8266 {act.online === false ? "Offline" : "Online"}
+                    Relay {act.relayIndex} · Controller {act.online === false ? "offline" : "online"}
                   </div>
                 </div>
               </div>
