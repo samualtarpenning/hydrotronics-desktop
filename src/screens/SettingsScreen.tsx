@@ -125,7 +125,7 @@ export const SettingsScreen: React.FC = () => {
               return (
                 <div key={k} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   <label className="sec" style={{ fontSize: 13, fontWeight: 500 }}>
-                    {k === "cloudflareHostname" ? "Server hostname" : k}
+                    {k === "cloudflareHostname" ? "Server hostname" : k === "tentName" ? "gardenName" : k}
                   </label>
                   {typeof v === "boolean" ? (
                     <button

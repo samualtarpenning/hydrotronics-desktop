@@ -54,7 +54,7 @@ export const DEMO_SYSTEM_STATUS: SystemStatusDto = {
   devices: [
     {
       nodeId: "esp-01",
-      name: "Tent Relays",
+      name: "Garden Relays",
       role: "relay",
       online: true,
       lastSeenUtc: "2026-12-22T18:27:56Z",
@@ -443,7 +443,7 @@ export const DEMO_ALERTS: AlertDto[] = [
     severity: "warning",
     category: "crop",
     title: "Humidity high",
-    message: "Tent humidity 81% exceeds fruiting target ceiling of 70%",
+    message: "Garden humidity 81% exceeds fruiting target ceiling of 70%",
     metric: "humidity",
     value: 81,
     threshold: 70,
@@ -497,7 +497,7 @@ export const DEMO_HISTORY: Record<string, HistoryPointDto[]> = {
 
 export const DEMO_SETTINGS: SettingsMap = {
   general: {
-    tentName: "Strawberry Tent 1",
+    tentName: "Strawberry Garden 1",
     temperatureUnit: "F",
     activeStage: "Fruiting",
     cultivar: "Day-neutral (Albion)",

@@ -453,7 +453,7 @@ export const SystemScreen: React.FC = () => {
                 </div>
                 <div className="sys-device-sub">
                   {[
-                    relayDevice?.name ?? "Tent Relays",
+                    relayDevice?.name ?? "Garden Relays",
                     heartbeatAge ? `heartbeat ${heartbeatAge}` : null,
                     timersHealthy == null
                       ? null
