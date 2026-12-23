@@ -15,9 +15,20 @@ describe("formatApiError", () => {
       })
     );
 
-    expect(formatApiError(error)).toBe(
-      "Relay command failed: Controller did not acknowledge the override."
+    expect(formatApiError(error)).toBe("Controller did not acknowledge the override.");
+  });
+
+  it("shows ProblemDetails detail for a 502 relay command failure", () => {
+    const error = new ApiError(
+      502,
+      "HTTP 502 on POST /api/actuators/pump/override",
+      JSON.stringify({
+        title: "Bad Gateway",
+        status: 502,
+        detail: "Relay controller did not acknowledge the command.",
+      })
     );
+    expect(formatApiError(error)).toBe("Relay controller did not acknowledge the command.");
   });
 
   it("uses ProblemDetails title or detail when only one is present", () => {

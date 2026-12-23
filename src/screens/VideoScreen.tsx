@@ -60,7 +60,7 @@ export const VideoScreen: React.FC = () => {
   const scrubberRef = useRef<HTMLDivElement | null>(null);
   const [dragging, setDragging] = useState(false);
 
-  const lightsActuator = actuators.find((a) => a.kind === "lights");
+  const lightsActuator = actuators.find((a) => a.kind === "lights" || a.kind === "light");
 
   // Filtered stills for Time-lapse
   const filteredStills = useMemo(() => {

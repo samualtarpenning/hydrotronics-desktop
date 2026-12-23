@@ -567,6 +567,7 @@ export const SystemScreen: React.FC = () => {
             <span className="sys-panel-meta">{lanLabel ? `LAN ${lanLabel}` : "LAN not available"}</span>
           </header>
 
+          <div className="sys-net-rows">
           <TopologyRow
             icon={<CloudOutlineIcon size={16} color="#9BA6B5" />}
             title="Remote tunnel"
@@ -621,6 +622,7 @@ export const SystemScreen: React.FC = () => {
             line3="Status not available"
             pill={<span className="sys-pill tone-none">NO STATUS</span>}
           />
+          </div>
 
           <div className="sys-services">
             <div className="sys-services-label">SERVICES</div>

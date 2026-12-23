@@ -4,6 +4,7 @@ import { ActuatorDto } from "../types/api";
 import { ExhaustIcon, FanIcon, LightsIcon, PumpIcon } from "../components/Icons";
 import { formatApiError } from "../utils/apiError";
 import { applyOptimisticActuatorOverride, replaceActuator } from "../utils/actuatorOverride";
+import { isLightsKind, sortActuatorsByRelayIndex } from "../utils/actuators";
 
 export const ControlsScreen: React.FC = () => {
   const { demoMode, api, signalRState, actuators, setActuators, setScreen, showToast } = useApp();
@@ -13,11 +14,13 @@ export const ControlsScreen: React.FC = () => {
   );
 
   const iconFor = (kind: string) => {
-    if (kind === "lights") return LightsIcon;
+    if (isLightsKind(kind)) return LightsIcon;
     if (kind === "pump") return PumpIcon;
     if (kind === "fan") return FanIcon;
     return ExhaustIcon;
   };
+
+  const relayCards = sortActuatorsByRelayIndex(actuators);
 
   const applyOverride = async (act: ActuatorDto, mode: "Auto" | "Manual", on?: boolean, secs = 1800) => {
     if (disabled) return;
@@ -51,7 +54,7 @@ export const ControlsScreen: React.FC = () => {
 
   return (
     <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 16 }}>
-      {actuators.map((act) => {
+      {relayCards.map((act) => {
         const Icon = iconFor(act.kind);
         const isManual = act.mode?.toLowerCase() === "manual";
         return (

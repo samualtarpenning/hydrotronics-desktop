@@ -38,6 +38,7 @@ import {
 } from "../utils/demoData";
 import { toIsoDate } from "../utils/format";
 import { applyDashboardMetrics, mergeReadings } from "../utils/readingsNormalize";
+import { sortActuatorsByRelayIndex } from "../utils/actuators";
 
 export interface AppContextValue {
   demoMode: boolean;
@@ -398,7 +399,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           } else if (dash.metrics.length > 0) {
             setReadings((prev) => applyDashboardMetrics(prev, dash.metrics));
           }
-          if (dash.actuators.length > 0) setActuators(dash.actuators);
+          if (dash.actuators.length > 0) setActuators(sortActuatorsByRelayIndex(dash.actuators));
           if (dash.activeAlerts.length > 0) setAlerts(dash.activeAlerts);
         }
         if (statusRes.status === "fulfilled") {
@@ -416,7 +417,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (readingsRes.status === "fulfilled") {
           setReadings((prev) => mergeReadings(prev, readingsRes.value));
         }
-        if (actuatorsRes.status === "fulfilled") setActuators(actuatorsRes.value);
+        if (actuatorsRes.status === "fulfilled") setActuators(sortActuatorsByRelayIndex(actuatorsRes.value));
         if (alertsRes.status === "fulfilled") setAlerts(alertsRes.value);
         if (rulesRes.status === "fulfilled") setTimerRules(rulesRes.value);
         if (previewRes.status === "fulfilled") setTimerPreview(previewRes.value);
@@ -445,10 +446,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const idx = prev.findIndex(
             (a) => a.id === updated.id || a.relayIndex === updated.relayIndex
           );
-          if (idx === -1) return [...prev, updated];
+          if (idx === -1) return sortActuatorsByRelayIndex([...prev, updated]);
           const copy = [...prev];
           copy[idx] = updated;
-          return copy;
+          return sortActuatorsByRelayIndex(copy);
         });
       },
       onAlertRaised: (alert) => {

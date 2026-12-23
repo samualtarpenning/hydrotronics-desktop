@@ -1018,7 +1018,13 @@ button:disabled {
 }
 
 .sys-panel.sys-topology {
-  overflow: visible;
+  overflow: hidden;
+}
+
+.sys-net-rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .sys-panel-head {

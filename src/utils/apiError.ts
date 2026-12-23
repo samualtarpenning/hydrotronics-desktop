@@ -37,7 +37,6 @@ export function parseProblemDetails(body: string | undefined | null): ProblemDet
 export function formatProblemDetails(problem: ProblemDetails): string | null {
   const title = problem.title?.trim() || "";
   const detail = problem.detail?.trim() || "";
-  if (title && detail && title !== detail) return `${title}: ${detail}`;
   if (detail) return detail;
   if (title) return title;
   return null;

@@ -15,6 +15,7 @@ import {
   SystemTimeDto,
 } from "../types/api";
 import { parseReadingsPayload } from "./readingsNormalize";
+import { canonicalActuatorKind, sortActuatorsByRelayIndex } from "./actuators";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -148,7 +149,7 @@ export function normalizeActuator(raw: unknown): ActuatorDto | null {
   return {
     id,
     deviceId: asString(record.deviceId) ?? undefined,
-    kind: asString(record.kind) ?? "relay",
+    kind: canonicalActuatorKind(asString(record.kind) ?? "relay"),
     name: asString(record.name) ?? id,
     relayIndex: asNumber(record.relayIndex) ?? 0,
     on: record.on === true,
@@ -186,7 +187,9 @@ export function normalizeActuator(raw: unknown): ActuatorDto | null {
 
 export function normalizeActuators(payload: unknown): ActuatorDto[] {
   if (!Array.isArray(payload)) return [];
-  return payload.map(normalizeActuator).filter((item): item is ActuatorDto => item != null);
+  return sortActuatorsByRelayIndex(
+    payload.map(normalizeActuator).filter((item): item is ActuatorDto => item != null)
+  );
 }
 
 export function normalizeAlert(raw: unknown): AlertDto | null {

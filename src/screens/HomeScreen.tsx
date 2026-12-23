@@ -3,6 +3,7 @@ import { useApp } from "../context/AppContext";
 import { DashboardMetricDto } from "../types/api";
 import { celsiusToFahrenheit, formatClock, formatTempF } from "../utils/format";
 import { canonicalMetric, isMetricInstalled } from "../utils/readingsNormalize";
+import { isLightsKind, sortActuatorsByRelayIndex } from "../utils/actuators";
 import { ExhaustIcon, FanIcon, LightsIcon, PumpIcon } from "../components/Icons";
 
 function findMetric(metrics: DashboardMetricDto[], name: string): DashboardMetricDto | undefined {
@@ -159,11 +160,13 @@ export const HomeScreen: React.FC = () => {
   ];
 
   const iconFor = (kind: string) => {
-    if (kind === "lights") return LightsIcon;
+    if (isLightsKind(kind)) return LightsIcon;
     if (kind === "pump") return PumpIcon;
     if (kind === "fan") return FanIcon;
     return ExhaustIcon;
   };
+
+  const relayCards = sortActuatorsByRelayIndex(actuators);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -222,8 +225,14 @@ export const HomeScreen: React.FC = () => {
           </button>
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 12 }}>
-          {actuators.map((act) => {
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: `repeat(${Math.max(relayCards.length, 1)}, minmax(0, 1fr))`,
+            gap: 12,
+          }}
+        >
+          {relayCards.map((act) => {
             const Icon = iconFor(act.kind);
             const isManual = act.mode?.toLowerCase() === "manual";
             return (
