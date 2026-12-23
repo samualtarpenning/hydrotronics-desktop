@@ -12,11 +12,14 @@ const SCREEN_TITLES: Record<ScreenId, string> = {
   video: "Video & Time-lapse",
   alarms: "Alarms",
   settings: "Settings",
+  updates: "Updates",
   system: "System",
 };
 
 export const Header: React.FC = () => {
-  const { screen, systemStatus, serverClock } = useApp();
+  const { screen, systemStatus, serverClock, availableUpdateCount, setScreen } = useApp();
+  const versionLabel = formatServerVersion(systemStatus.serverVersion || systemStatus.version);
+  const updateWord = availableUpdateCount === 1 ? "update" : "updates";
 
   return (
     <header className="top-header">
@@ -24,9 +27,23 @@ export const Header: React.FC = () => {
       <div className="header-right">
         <ConnectionIndicator />
 
-        <div className="header-pill version num">
-          {formatServerVersion(systemStatus.serverVersion || systemStatus.version)}
-        </div>
+        {availableUpdateCount > 0 ? (
+          <button
+            type="button"
+            className="header-pill version num has-updates"
+            aria-label={`${versionLabel}, ${availableUpdateCount} ${updateWord} available. Open Updates`}
+            title="Open Updates"
+            onClick={() => setScreen("updates")}
+          >
+            <span>{versionLabel}</span>
+            <span className="upd-dot" />
+            <span className="upd-count">
+              {availableUpdateCount} {updateWord}
+            </span>
+          </button>
+        ) : (
+          <div className="header-pill version num">{versionLabel}</div>
+        )}
 
         <div className="header-divider" />
 

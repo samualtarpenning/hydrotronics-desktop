@@ -29,4 +29,19 @@ contextBridge.exposeInMainWorld("hydrotronics", {
       ipcRenderer.removeListener("hydrotronics:export-progress", listener);
     };
   },
+
+  getAppVersion: (): Promise<string> => ipcRenderer.invoke("hydrotronics:get-app-version"),
+  getDesktopUpdateStatus: () => ipcRenderer.invoke("hydrotronics:desktop-update-status"),
+  checkDesktopUpdate: () => ipcRenderer.invoke("hydrotronics:desktop-update-check"),
+  downloadDesktopUpdate: () => ipcRenderer.invoke("hydrotronics:desktop-update-download"),
+  installDesktopUpdate: () => ipcRenderer.invoke("hydrotronics:desktop-update-install"),
+  onDesktopUpdateStatus: (callback: (status: unknown) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, data: unknown) => {
+      callback(data);
+    };
+    ipcRenderer.on("hydrotronics:desktop-update-status", listener);
+    return () => {
+      ipcRenderer.removeListener("hydrotronics:desktop-update-status", listener);
+    };
+  },
 });

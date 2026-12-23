@@ -16,7 +16,19 @@ import {
   SystemTimeDto,
   TimerPreviewResponse,
   TimerRuleDto,
+  DesktopUpdateStatus,
+  UpdateInventoryDto,
+  UpdateJobDto,
+  UpdateSettingsDto,
 } from "../types/api";
+import { useUpdatesController } from "../updates/useUpdatesController";
+import {
+  DEMO_NOW_UPDATES_AVAILABLE,
+  DEMO_NOW_UPDATES_INSTALLING,
+  DEMO_NOW_UPDATES_RESULT,
+  DemoUpdatesShot,
+  demoUpdatesShotFromParam,
+} from "../utils/updateFixtures";
 import { ApiRequestOutcome, HydrotronicsApiClient } from "../services/apiClient";
 import { HydrotronicsSignalRClient } from "../services/signalrClient";
 import {
@@ -41,7 +53,10 @@ import {
   DEMO_SYSTEM_TIME,
   DEMO_TIMER_PREVIEW,
   DEMO_TIMER_RULES,
+  demoTimersForShot,
+  TimersShot,
 } from "../utils/demoData";
+import { buildPreviewFromRules } from "../utils/timerPreview";
 import { toIsoDate } from "../utils/format";
 import { applyDashboardMetrics, mergeReadings } from "../utils/readingsNormalize";
 import { sortActuatorsByRelayIndex } from "../utils/actuators";
@@ -52,7 +67,6 @@ import {
   shouldShowConnectionBanner,
 } from "../utils/connectionStatus";
 import { FriendlyError, toFriendlyError } from "../utils/friendlyError";
-import { normalizeTimerPreview, normalizeTimerRules } from "../utils/timers";
 import {
   RELAY_FLASH_MS,
   RELAY_OPPOSITE_HOLD_MS,
@@ -147,6 +161,8 @@ export interface AppContextValue {
   demoConnection: DemoConnectionMode;
   demoPopoverOpen: boolean;
   demoDetailsOpen: boolean;
+  timersShot: TimersShot | null;
+  timersEpoch: number;
   demoRelayShot: "pending" | "timeout" | null;
   relayCommands: RelayCommandMap;
   relayAnnouncement: string;
@@ -156,6 +172,28 @@ export interface AppContextValue {
   observeRelayActuator: (actuator: ActuatorDto, commandId?: number) => void;
   failRelayCommand: (actuatorId: string, commandId: number, error: FriendlyError) => void;
   dismissRelayError: (actuatorId: string) => void;
+  updatesUnavailable: boolean;
+  updateInventory: UpdateInventoryDto | null;
+  updateJob: UpdateJobDto | null;
+  updateSettings: UpdateSettingsDto;
+  updateChecking: boolean;
+  updateSettingsSaved: boolean;
+  updateSettingsError: string | null;
+  desktopUpdate: DesktopUpdateStatus;
+  availableUpdateCount: number;
+  relayUpdating: boolean;
+  focusUpdateTarget: string | null;
+  setFocusUpdateTarget: (target: string | null) => void;
+  demoUpdatesShot: DemoUpdatesShot;
+  checkForUpdates: () => Promise<void>;
+  startUpdates: (targets: string[] | "all", force?: boolean) => Promise<void>;
+  cancelUpdates: () => Promise<void>;
+  retryUpdate: (target: string) => Promise<void>;
+  skipUpdate: (target: string) => void;
+  saveUpdateSettings: (next: UpdateSettingsDto) => Promise<void>;
+  restartDesktopApp: () => Promise<void>;
+  laterDesktopApp: () => void;
+  installAnyway: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -189,7 +227,10 @@ function parseInitialParams(): {
   conn: DemoConnectionMode;
   popover: boolean;
   details: boolean;
+  timersShot: TimersShot | null;
   relayShot: "pending" | "timeout" | null;
+  updatesShot: DemoUpdatesShot;
+  focusTarget: string | null;
 } {
   const params = new URLSearchParams(window.location.search);
   const demo = params.get("demo") === "1";
@@ -202,6 +243,7 @@ function parseInitialParams(): {
     "video",
     "alarms",
     "settings",
+    "updates",
     "system",
   ];
   const screen: ScreenId = rawScreen && validScreens.includes(rawScreen) ? rawScreen : "timers";
@@ -215,6 +257,13 @@ function parseInitialParams(): {
     rawConn === "connecting"
       ? rawConn
       : "connected";
+  const rawShot = params.get("shot");
+  const timersShot: TimersShot | null =
+    rawShot === "empty" || rawShot === "preview" || rawShot === "editor" || rawShot === "week"
+      ? rawShot
+      : demo && screen === "timers"
+        ? "empty"
+        : null;
   return {
     demo,
     screen,
@@ -222,6 +271,9 @@ function parseInitialParams(): {
     conn,
     popover: params.get("popover") === "1",
     details: params.get("details") === "1",
+    timersShot,
+    updatesShot: demoUpdatesShotFromParam(params.get("upd")),
+    focusTarget: params.get("target"),
     relayShot:
       params.get("pending") === "1" ? "pending" : params.get("timeout") === "1" ? "timeout" : null,
   };
@@ -238,6 +290,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const init = useMemo(parseInitialParams, []);
   const demoMode = init.demo;
   const demoShot = demoMode && init.screen === "controls";
+  const demoTimers = demoMode && init.screen === "timers" ? demoTimersForShot(init.timersShot) : null;
   const demoRelayShot = demoMode ? init.relayShot : null;
 
   const [screen, setScreen] = useState<ScreenId>(init.screen);
@@ -302,9 +355,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [systemStatus, setSystemStatus] = useState<SystemStatusDto>(
     demoMode
-      ? demoShot
-        ? { ...DEMO_SYSTEM_STATUS, version: "4.5.1", serverVersion: "4.5.1" }
-        : DEMO_SYSTEM_STATUS
+      ? init.screen === "updates"
+        ? {
+            ...DEMO_SYSTEM_STATUS,
+            version: init.updatesShot === "result" ? "4.6.0" : "4.5.2",
+            serverVersion: init.updatesShot === "result" ? "4.6.0" : "4.5.2",
+          }
+        : demoShot
+          ? { ...DEMO_SYSTEM_STATUS, version: "4.5.1", serverVersion: "4.5.1" }
+          : DEMO_SYSTEM_STATUS
       : { version: "", serverTimeUtc: new Date().toISOString() }
   );
   const [systemTime, setSystemTime] = useState<SystemTimeDto | null>(
@@ -320,7 +379,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? DEMO_PENDING_ACTUATORS
         : demoRelayShot === "timeout"
           ? DEMO_TIMEOUT_ACTUATORS
-          : DEMO_ACTUATORS
+          : (demoTimers?.actuators ?? DEMO_ACTUATORS)
       : []
   );
   const [relayCommands, setRelayCommands] = useState<RelayCommandMap>(() => {
@@ -384,11 +443,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   relayCommandsRef.current = relayCommands;
   actuatorsRef.current = actuators;
   const [timerRules, setTimerRules] = useState<TimerRuleDto[]>(
-    demoMode ? normalizeTimerRules(DEMO_TIMER_RULES) : []
+    demoMode ? (demoTimers?.rules ?? DEMO_TIMER_RULES) : []
   );
-  const [timerPreview, setTimerPreview] = useState<TimerPreviewResponse | null>(
-    demoMode ? normalizeTimerPreview(DEMO_TIMER_PREVIEW) : null
-  );
+  const [timerPreview, setTimerPreview] = useState<TimerPreviewResponse | null>(() => {
+    if (!demoMode) return null;
+    if (demoTimers) {
+      return buildPreviewFromRules(demoTimers.rules, "2026-12-22");
+    }
+    return DEMO_TIMER_PREVIEW;
+  });
+  const [timersEpoch, setTimersEpoch] = useState(0);
   const [timerLoadError, setTimerLoadError] = useState<FriendlyError | null>(null);
   const [cameraConfig, setCameraConfig] = useState<CameraConfigDto | null>(
     demoMode ? DEMO_CAMERA_CONFIG : null
@@ -489,7 +553,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     perfMs: performance.now(),
   });
   const demoClock =
-    init.screen === "video"
+    init.screen === "updates"
+      ? init.updatesShot === "installing"
+        ? DEMO_NOW_UPDATES_INSTALLING
+        : init.updatesShot === "result"
+          ? DEMO_NOW_UPDATES_RESULT
+          : DEMO_NOW_UPDATES_AVAILABLE
+      : init.screen === "video"
       ? DEMO_NOW_VIDEO
       : demoRelayShot === "pending"
         ? DEMO_NOW_PENDING
@@ -503,15 +573,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     if (demoMode) {
       setServerClock(
-        screen === "video"
-          ? DEMO_NOW_VIDEO
-          : demoRelayShot === "pending"
-            ? DEMO_NOW_PENDING
-            : demoRelayShot === "timeout"
-              ? DEMO_NOW_TIMEOUT
-              : demoShot
-                ? DEMO_NOW_CONTROLS
-                : DEMO_NOW_TIMERS
+        screen === "updates"
+          ? init.updatesShot === "installing"
+            ? DEMO_NOW_UPDATES_INSTALLING
+            : init.updatesShot === "result"
+              ? DEMO_NOW_UPDATES_RESULT
+              : DEMO_NOW_UPDATES_AVAILABLE
+          : screen === "video"
+            ? DEMO_NOW_VIDEO
+            : demoRelayShot === "pending"
+              ? DEMO_NOW_PENDING
+              : demoRelayShot === "timeout"
+                ? DEMO_NOW_TIMEOUT
+                : demoShot
+                  ? DEMO_NOW_CONTROLS
+                  : DEMO_NOW_TIMERS
       );
       return;
     }
@@ -588,6 +664,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }),
     [config.apiBaseUrl, config.apiKey, applyHttpOutcome]
   );
+
+  const updates = useUpdatesController({
+    demoMode,
+    demoShot: init.updatesShot,
+    api,
+    configReady,
+  });
+  const updatesRef = useRef(updates);
+  updatesRef.current = updates;
 
   const clearRelayTimers = useCallback((actuatorId: string) => {
     const timers = relayTimersRef.current[actuatorId];
@@ -755,10 +840,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ]);
       setTimerRules(rules);
       setTimerPreview(preview);
+      setTimersEpoch((n) => n + 1);
       setTimerLoadError(null);
     } catch (error) {
       setTimerLoadError(toFriendlyError(error, new Date(), { timer: true }));
-      throw error;
     }
   };
 
@@ -948,10 +1033,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       },
       onTimersUpdated: () => {
-        if (!cancelled) void refreshTimers();
+        if (!cancelled) {
+          setTimersEpoch((n) => n + 1);
+          void refreshTimers();
+        }
+      },
+      onUpdateProgress: (progress) => {
+        if (!cancelled) updatesRef.current.onUpdateProgress(progress);
+      },
+      onUpdateJobCompleted: (event) => {
+        if (!cancelled) updatesRef.current.onUpdateJobCompleted(event);
+      },
+      onUpdatesAvailable: () => {
+        if (!cancelled) updatesRef.current.onUpdatesAvailable();
       },
       onReconnected: () => {
-        if (!cancelled) void hydrate();
+        if (!cancelled) {
+          void hydrate();
+          void updatesRef.current.resyncUpdatesAfterReconnect();
+        }
       },
       onCameraStillCaptured: (still) => {
         if (cancelled) return;
@@ -1132,6 +1232,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     demoConnection: init.conn,
     demoPopoverOpen: init.popover,
     demoDetailsOpen: init.details,
+    timersShot: init.timersShot,
+    timersEpoch,
     demoRelayShot,
     relayCommands,
     relayAnnouncement,
@@ -1141,6 +1243,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     observeRelayActuator,
     failRelayCommand,
     dismissRelayError,
+    updatesUnavailable: updates.updatesUnavailable,
+    updateInventory: updates.updateInventory,
+    updateJob: updates.updateJob,
+    updateSettings: updates.updateSettings,
+    updateChecking: updates.updateChecking,
+    updateSettingsSaved: updates.updateSettingsSaved,
+    updateSettingsError: updates.updateSettingsError,
+    desktopUpdate: updates.desktopUpdate,
+    availableUpdateCount: updates.availableUpdateCount,
+    relayUpdating: updates.relayUpdating,
+    focusUpdateTarget: updates.focusUpdateTarget ?? init.focusTarget,
+    setFocusUpdateTarget: updates.setFocusUpdateTarget,
+    demoUpdatesShot: init.updatesShot,
+    checkForUpdates: updates.checkForUpdates,
+    startUpdates: updates.startUpdates,
+    cancelUpdates: updates.cancelUpdates,
+    retryUpdate: updates.retryUpdate,
+    skipUpdate: updates.skipUpdate,
+    saveUpdateSettings: updates.saveUpdateSettings,
+    restartDesktopApp: updates.restartDesktopApp,
+    laterDesktopApp: updates.laterDesktopApp,
+    installAnyway: updates.installAnyway,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

@@ -6,13 +6,26 @@ export type ScreenId =
   | "video"
   | "alarms"
   | "settings"
+  | "updates"
   | "system";
 
 export type SignalRState = "Connected" | "Connecting" | "Reconnecting" | "Disconnected";
 
 export type DeviceKind = "lights" | "pump" | "fan" | "exhaust";
 
-export type DayCode = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+/** Full English day names. The live v4.5.2 server rejects abbreviations such as "mon". */
+export type DayCode =
+  | "Monday"
+  | "Tuesday"
+  | "Wednesday"
+  | "Thursday"
+  | "Friday"
+  | "Saturday"
+  | "Sunday";
+
+export type GrowthStage = "propagation" | "vegetative" | "fruiting";
+export type GardenSystem = "nft" | "ebb" | "drip";
+export type TimerReplaceScope = "none" | "all" | "devices" | "devicesAndDays";
 
 export interface DesktopConfig {
   apiBaseUrl: string;
@@ -158,11 +171,13 @@ export interface ActuatorDto {
 
 export interface TimerRuleDto {
   id: string;
-  actuatorId: string | null;
+  /** Present on responses; omitted on writes so the server fills it from deviceKind. */
+  actuatorId?: string | null;
   deviceKind: DeviceKind;
   name: string;
   enabled: boolean;
-  priority: number;
+  /** Server field kept for read compatibility. Not shown or sent by the desktop. */
+  priority?: number;
   mode: "Window" | "Interval";
   daysOfWeek: DayCode[] | null;
   startTime: string | null;
@@ -175,14 +190,13 @@ export interface TimerRuleDto {
   followPhotoperiod: boolean;
 }
 
-/** POST/PUT body for v2 timer rules. Live v4.5.2 keys devices by deviceKind. */
-export interface TimerRuleWriteRequest {
+/** Body for POST/PUT /api/v2/timers/rules. actuatorId and priority are omitted. */
+export interface TimerRuleWrite {
   deviceKind: DeviceKind;
   name: string;
   enabled: boolean;
-  priority: number;
   mode: "Window" | "Interval";
-  daysOfWeek?: string[] | null;
+  daysOfWeek: DayCode[] | null;
   startTime?: string | null;
   endTime?: string | null;
   desiredOn?: boolean | null;
@@ -191,14 +205,27 @@ export interface TimerRuleWriteRequest {
   windowStart?: string | null;
   windowEnd?: string | null;
   followPhotoperiod?: boolean;
+  id?: string;
+}
+
+/** Alias kept for the live-contract helpers already on main. */
+export type TimerRuleWriteRequest = TimerRuleWrite;
+
+export interface TimerPreviewInterval {
+  startTime: string;
+  endTime: string;
+  ruleId?: string;
+  ruleName?: string;
+  mode?: "Window" | "Interval" | string;
+  desiredOn?: boolean;
 }
 
 export interface TimerPreviewSegment {
   startSecond: number;
   endSecond: number;
-  on: boolean;
+  on?: boolean;
+  source?: "rule" | "override" | "default" | string;
   mode: "Window" | "Interval" | "OverrideOn" | "OverrideOff";
-  source?: string;
   ruleId?: string;
   ruleName?: string;
   label?: string;
@@ -209,6 +236,9 @@ export interface TimerPreviewSegment {
 export interface TimerDevicePreview {
   deviceKind: DeviceKind;
   actuatorId?: string;
+  /** Live v4.5.2 preview shape. */
+  intervals?: TimerPreviewInterval[];
+  /** Upcoming backend preview shape (PR #16). */
   segments: TimerPreviewSegment[];
   nextChangeAtUtc?: string | null;
   nextChangeLabel?: string | null;
@@ -218,6 +248,19 @@ export interface TimerPreviewResponse {
   date: string;
   timeZone?: string;
   devices: TimerDevicePreview[];
+}
+
+export interface TimerBatchRequest {
+  rules: TimerRuleWrite[];
+  replaceExisting: TimerReplaceScope;
+  dryRun: boolean;
+}
+
+export interface TimerBatchResponse {
+  created: TimerRuleDto[];
+  updated: TimerRuleDto[];
+  deleted: string[];
+  dryRun: boolean;
 }
 
 export interface CameraConfigDto {
@@ -362,7 +405,190 @@ export interface SettingsMap {
   airQuality?: Record<string, unknown>;
   timers?: Record<string, unknown>;
   network?: Record<string, unknown>;
+  updates?: Record<string, unknown>;
   [key: string]: Record<string, unknown> | undefined;
+}
+
+export type UpdateTargetId = string;
+
+export type UpdateState =
+  | "up-to-date"
+  | "available"
+  | "updating"
+  | "failed"
+  | "rolled-back"
+  | "blocked"
+  | "unknown";
+
+export type UpdateStage =
+  | "queued"
+  | "downloading"
+  | "verifying"
+  | "pushing"
+  | "waiting-safe-state"
+  | "installing"
+  | "restarting"
+  | "health-check"
+  | "done"
+  | "failed"
+  | "rolled-back"
+  | "skipped";
+
+export type UpdateJobStatus =
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "partial"
+  | "failed"
+  | "cancelled";
+
+export interface UpdateTargetDto {
+  target: UpdateTargetId;
+  displayName: string;
+  installMethod?: string;
+  currentVersion: string | null;
+  availableVersion: string | null;
+  releaseNotes: string | null;
+  releaseUrl?: string | null;
+  releasedUtc: string | null;
+  sizeBytes: number | null;
+  sha256?: string | null;
+  restartRequired: boolean;
+  online: boolean;
+  lastCheckedUtc: string | null;
+  updateState: UpdateState;
+  blockedReason: string | null;
+  managedByServer: boolean;
+}
+
+export interface UpdateInventoryDto {
+  lastCheckedUtc: string | null;
+  checkInProgress: boolean;
+  activeJobId: string | null;
+  serverHasInternet: boolean;
+  targets: UpdateTargetDto[];
+}
+
+export interface UpdateJobTargetDto {
+  target: UpdateTargetId;
+  order: number;
+  fromVersion: string | null;
+  toVersion: string | null;
+  stage: UpdateStage;
+  percent: number | null;
+  message?: string | null;
+  errorCode: string | null;
+  attempts?: number;
+  startedUtc?: string | null;
+  finishedUtc: string | null;
+  rolledBackTo: string | null;
+  seq?: number;
+}
+
+export interface UpdateJobDto {
+  jobId: string;
+  kind?: string;
+  status: UpdateJobStatus;
+  trigger?: string;
+  force?: boolean;
+  createdUtc?: string;
+  startedUtc?: string | null;
+  finishedUtc: string | null;
+  cancelRequested: boolean;
+  seq?: number;
+  serverRestart?: {
+    expected: boolean;
+    startedUtc: string | null;
+    backOnlineUtc: string | null;
+  };
+  targets: UpdateJobTargetDto[];
+}
+
+export interface UpdateJobListItemDto {
+  jobId: string;
+  kind?: string;
+  status: UpdateJobStatus;
+  trigger?: string;
+  createdUtc?: string;
+  finishedUtc?: string | null;
+  summary?: { done: number; failed: number; rolledBack: number; skipped: number };
+}
+
+export interface UpdateInstallAcceptedDto {
+  jobId: string;
+  status?: string;
+  createdUtc?: string;
+  targets?: string[];
+  statusUrl?: string;
+  retryOf?: string;
+}
+
+export interface UpdateCheckAcceptedDto {
+  jobId: string;
+  kind: "check";
+  status: string;
+  startedUtc?: string;
+}
+
+export interface UpdateProgressDto {
+  jobId: string;
+  target: string;
+  stage: UpdateStage | string;
+  percent: number | null;
+  error: { code: string; message?: string } | null;
+  seq: number;
+  timestampUtc: string;
+}
+
+export interface UpdateJobCompletedDto {
+  jobId: string;
+  status: UpdateJobStatus | string;
+  finishedUtc?: string;
+  targets?: Array<{
+    target: string;
+    stage: string;
+    fromVersion?: string | null;
+    toVersion?: string | null;
+    errorCode?: string | null;
+  }>;
+  serverVersion?: string | null;
+}
+
+export interface UpdatesAvailableDto {
+  checkedUtc?: string;
+  targets: Array<{
+    target: string;
+    currentVersion?: string | null;
+    availableVersion?: string | null;
+  }>;
+}
+
+export type UpdateAutoCheck = "off" | "hourly" | "daily" | "weekly";
+export type UpdateBusyPolicy = "wait" | "skip" | "proceed";
+
+export interface UpdateInstallWindowDto {
+  start: string;
+  end: string;
+  timeZone: string;
+}
+
+export interface UpdateSettingsDto {
+  autoCheck: UpdateAutoCheck;
+  installWindow: UpdateInstallWindowDto | null;
+  autoInstall: boolean;
+  skipWhileActuatorsBusy: boolean;
+  busyPolicy: UpdateBusyPolicy;
+  busyWaitMaxMinutes: number;
+  channel: "stable";
+}
+
+export interface DesktopUpdateStatus {
+  state: "idle" | "checking" | "available" | "downloading" | "ready" | "error" | "unsupported";
+  currentVersion: string;
+  availableVersion: string | null;
+  percent: number | null;
+  releaseNotes: string | null;
+  errorCode: string | null;
 }
 
 export interface ProfileSetpointDto {
@@ -397,6 +623,12 @@ declare global {
         defaultFilename: string
       ) => Promise<{ saved: boolean; filePath?: string; error?: string }>;
       onExportProgress: (callback: (percent: number) => void) => () => void;
+      getAppVersion?: () => Promise<string>;
+      checkDesktopUpdate?: () => Promise<DesktopUpdateStatus>;
+      downloadDesktopUpdate?: () => Promise<DesktopUpdateStatus>;
+      installDesktopUpdate?: () => Promise<void>;
+      getDesktopUpdateStatus?: () => Promise<DesktopUpdateStatus>;
+      onDesktopUpdateStatus?: (callback: (status: DesktopUpdateStatus) => void) => () => void;
     };
   }
 }

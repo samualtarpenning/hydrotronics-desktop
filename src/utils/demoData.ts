@@ -14,7 +14,7 @@ import {
   TimerRuleDto,
 } from "../types/api";
 
-export const DEMO_NOW_TIMERS = new Date("2026-12-22T12:28:00-06:00");
+export const DEMO_NOW_TIMERS = new Date(2026, 11, 22, 20, 3, 0);
 export const DEMO_NOW_VIDEO = new Date("2026-12-22T18:42:18-06:00");
 export const DEMO_NOW_CONTROLS = new Date("2026-12-22T18:56:00-06:00");
 export const DEMO_NOW_PENDING = new Date(2026, 11, 22, 19, 31, 0);
@@ -23,7 +23,8 @@ export const DEMO_LAST_CONNECTED = new Date("2026-12-22T18:52:00-06:00");
 
 export const DEMO_SYSTEM_STATUS: SystemStatusDto = {
   version: "1.0.0+e24cf2bf",
-  serverTimeUtc: "2026-12-22T18:28:00Z",
+  serverVersion: "4.5.2",
+  serverTimeUtc: "2026-12-23T02:03:00Z",
   timezone: "America/Chicago",
   uptimeSeconds: 412890,
   activeAlertCount: 2,
@@ -91,8 +92,8 @@ export const DEMO_SYSTEM_STATUS: SystemStatusDto = {
 export const DEMO_LATENCY_HISTORY = [76, 91, 68, 88, 73, 95, 80, 84];
 
 export const DEMO_SYSTEM_TIME: SystemTimeDto = {
-  utcNow: "2026-12-22T18:28:00Z",
-  localNow: "2026-12-22T12:28:00-06:00",
+  utcNow: "2026-12-23T02:03:00Z",
+  localNow: "2026-12-22T20:03:00-06:00",
   timezone: "America/Chicago",
   ntpEnabled: true,
   ntpSynced: true,
@@ -259,7 +260,7 @@ export const DEMO_TIMER_RULES: TimerRuleDto[] = [
     enabled: true,
     priority: 1,
     mode: "Window",
-    daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+    daysOfWeek: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
     startTime: "06:00:00",
     endTime: "20:00:00",
     desiredOn: true,
@@ -277,7 +278,7 @@ export const DEMO_TIMER_RULES: TimerRuleDto[] = [
     enabled: true,
     priority: 1,
     mode: "Interval",
-    daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+    daysOfWeek: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
     startTime: null,
     endTime: null,
     desiredOn: true,
@@ -295,7 +296,7 @@ export const DEMO_TIMER_RULES: TimerRuleDto[] = [
     enabled: true,
     priority: 2,
     mode: "Interval",
-    daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+    daysOfWeek: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
     startTime: null,
     endTime: null,
     desiredOn: true,
@@ -313,7 +314,7 @@ export const DEMO_TIMER_RULES: TimerRuleDto[] = [
     enabled: true,
     priority: 1,
     mode: "Interval",
-    daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+    daysOfWeek: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
     startTime: null,
     endTime: null,
     desiredOn: true,
@@ -331,7 +332,7 @@ export const DEMO_TIMER_RULES: TimerRuleDto[] = [
     enabled: true,
     priority: 1,
     mode: "Window",
-    daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+    daysOfWeek: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
     startTime: "07:00:00",
     endTime: "20:00:00",
     desiredOn: true,
@@ -617,3 +618,106 @@ export const DEMO_CALIBRATIONS: CalibrationRecordDto[] = [
   { id: "cal-air", sensor: "MQ135 Air Quality", lastCalibratedAtUtc: "2026-12-15T12:00:00Z", dueAtUtc: "2027-01-15T12:00:00Z", status: "ok", notes: "Rolling 24h baseline active" },
   { id: "cal-ec", sensor: "EC Probe", lastCalibratedAtUtc: null, dueAtUtc: null, status: "not_installed", notes: "Sensor not installed" },
 ];
+
+const ALL_WEEK: TimerRuleDto["daysOfWeek"] = [
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+  "Sunday",
+];
+
+export type TimersShot = "empty" | "preview" | "editor" | "week";
+
+export const DEMO_TIMERS_ACTUATORS_EMPTY: ActuatorDto[] = [
+  { id: "act-lights", kind: "lights", name: "Lights", relayIndex: 0, on: false, online: true, mode: "Manual", override: { on: false, untilAuto: true } },
+  { id: "act-pump", kind: "pump", name: "Pumps", relayIndex: 1, on: false, online: true, mode: "Auto", override: null },
+  { id: "act-fan", kind: "fan", name: "Fans", relayIndex: 2, on: true, online: true, mode: "Manual", override: { on: true, untilAuto: true } },
+  { id: "act-exhaust", kind: "exhaust", name: "Exhaust", relayIndex: 3, on: false, online: true, mode: "Auto", override: null },
+];
+
+export const DEMO_TIMERS_ACTUATORS_RULES: ActuatorDto[] = [
+  { id: "act-lights", kind: "light", name: "Lights", relayIndex: 0, on: false, online: true, mode: "Manual", override: { on: false, untilAuto: true } },
+  { id: "act-pump", kind: "pump", name: "Pumps", relayIndex: 1, on: false, online: true, mode: "Auto", override: null },
+  { id: "act-fan", kind: "fan", name: "Fans", relayIndex: 2, on: true, online: true, mode: "Manual", override: { on: true, untilAuto: true } },
+  { id: "act-exhaust", kind: "exhaust", name: "Exhaust", relayIndex: 3, on: false, online: true, mode: "Auto", override: null },
+];
+
+export const DEMO_FRUITING_RULES: TimerRuleDto[] = [
+  {
+    id: "rule-lights-day",
+    deviceKind: "lights",
+    name: "Daylight",
+    enabled: true,
+    mode: "Window",
+    daysOfWeek: ALL_WEEK,
+    startTime: "06:00:00",
+    endTime: "22:00:00",
+    desiredOn: true,
+    onSeconds: null,
+    offSeconds: null,
+    windowStart: null,
+    windowEnd: null,
+    followPhotoperiod: false,
+  },
+  {
+    id: "rule-pump-film",
+    deviceKind: "pump",
+    name: "Continuous film",
+    enabled: true,
+    mode: "Interval",
+    daysOfWeek: ALL_WEEK,
+    startTime: null,
+    endTime: null,
+    desiredOn: null,
+    onSeconds: 840,
+    offSeconds: 30,
+    windowStart: null,
+    windowEnd: null,
+    followPhotoperiod: false,
+  },
+  {
+    id: "rule-fan-all",
+    deviceKind: "fan",
+    name: "On all day",
+    enabled: true,
+    mode: "Window",
+    daysOfWeek: ALL_WEEK,
+    startTime: "00:00:00",
+    endTime: "24:00:00",
+    desiredOn: true,
+    onSeconds: null,
+    offSeconds: null,
+    windowStart: null,
+    windowEnd: null,
+    followPhotoperiod: false,
+  },
+  {
+    id: "rule-exhaust-lights",
+    deviceKind: "exhaust",
+    name: "Lights-on window",
+    enabled: true,
+    mode: "Window",
+    daysOfWeek: ALL_WEEK,
+    startTime: "06:00:00",
+    endTime: "22:00:00",
+    desiredOn: true,
+    onSeconds: null,
+    offSeconds: null,
+    windowStart: null,
+    windowEnd: null,
+    followPhotoperiod: false,
+  },
+];
+
+export function demoTimersForShot(shot: TimersShot | null): {
+  actuators: ActuatorDto[];
+  rules: TimerRuleDto[];
+} {
+  if (shot === "editor" || shot === "week") {
+    return { actuators: DEMO_TIMERS_ACTUATORS_RULES, rules: DEMO_FRUITING_RULES };
+  }
+  return { actuators: DEMO_TIMERS_ACTUATORS_EMPTY, rules: [] };
+}

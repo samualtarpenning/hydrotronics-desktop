@@ -47,9 +47,14 @@ export const ControlsScreen: React.FC = () => {
     dismissRelayError,
     relayAnnouncement,
     nowMs,
+    relayUpdating,
   } = useApp();
-  const disabled = controlsPaused;
-  const tooltip = disabled ? disabledControlTooltip(connectionStatus) : undefined;
+  const disabled = controlsPaused || relayUpdating;
+  const tooltip = relayUpdating
+    ? "Relay controller is updating"
+    : disabled
+      ? disabledControlTooltip(connectionStatus)
+      : undefined;
   const describedBy = disabled ? "connection-banner" : undefined;
 
   const [commandError, setCommandError] = useState<CardCommandError | null>(() => {

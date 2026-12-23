@@ -12,15 +12,26 @@ import {
   SettingsMap,
   SystemStatusDto,
   SystemTimeDto,
+  TimerBatchRequest,
+  TimerBatchResponse,
   TimerPreviewResponse,
   TimerRuleDto,
+  TimerRuleWrite,
+  UpdateCheckAcceptedDto,
+  UpdateInstallAcceptedDto,
+  UpdateInventoryDto,
+  UpdateJobDto,
+  UpdateJobListItemDto,
+  UpdateSettingsDto,
 } from "../types/api";
+import { normalizeTimerPreview } from "../utils/timerPreview";
+import { normalizeTimerRule, normalizeTimerRules, toTimerRuleWrite } from "../utils/timerWrite";
 import {
-  normalizeTimerPreview,
-  normalizeTimerRule,
-  normalizeTimerRules,
-  toTimerRuleWriteRequest,
-} from "../utils/timers";
+  normalizeUpdateInventory,
+  normalizeUpdateJob,
+  normalizeUpdateJobList,
+} from "../utils/updateNormalize";
+import { APP_VERSION, settingsFromUnknown } from "../utils/updates";
 import {
   backendMetricName,
   normalizeActuator,
@@ -50,6 +61,7 @@ export interface ApiClientOptions {
   onLatencyMs?: (ms: number) => void;
   onRequestOutcome?: (outcome: ApiRequestOutcome) => void;
   timeoutMs?: number;
+  clientVersion?: string;
 }
 
 export class ApiError extends Error {
@@ -84,6 +96,7 @@ export class HydrotronicsApiClient {
   private readonly onLatencyMs?: (ms: number) => void;
   private readonly onRequestOutcome?: (outcome: ApiRequestOutcome) => void;
   private readonly timeoutMs: number;
+  private readonly clientVersion: string;
 
   constructor(options: ApiClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
@@ -92,6 +105,7 @@ export class HydrotronicsApiClient {
     this.onLatencyMs = options.onLatencyMs;
     this.onRequestOutcome = options.onRequestOutcome;
     this.timeoutMs = options.timeoutMs ?? 10_000;
+    this.clientVersion = options.clientVersion ?? APP_VERSION;
   }
 
   public buildUrl(path: string): string {
@@ -110,6 +124,8 @@ export class HydrotronicsApiClient {
     if (this.apiKey) {
       headers["X-Api-Key"] = this.apiKey;
     }
+    headers["X-Client-Version"] = this.clientVersion;
+    headers["X-Client-Id"] = "desktop";
     return headers;
   }
 
@@ -298,26 +314,18 @@ export class HydrotronicsApiClient {
     return this.request<unknown>("GET", `/api/v2/timers/rules${suffix}`).then(normalizeTimerRules);
   }
 
-  createTimerRule(rule: Omit<TimerRuleDto, "id">): Promise<TimerRuleDto> {
-    return this.request<unknown>("POST", "/api/v2/timers/rules", toTimerRuleWriteRequest(rule)).then(
-      (payload) => {
-        const created = normalizeTimerRule(payload);
-        if (!created) throw new Error("Timer rule response was empty");
-        return created;
-      }
+  createTimerRule(rule: TimerRuleWrite | Omit<TimerRuleDto, "id"> | TimerRuleDto): Promise<TimerRuleDto> {
+    return this.request<unknown>("POST", "/api/v2/timers/rules", toTimerRuleWrite(rule as TimerRuleDto)).then(
+      (body) => normalizeTimerRule(body) ?? (body as TimerRuleDto)
     );
   }
 
-  updateTimerRule(id: string, rule: TimerRuleDto): Promise<TimerRuleDto> {
+  updateTimerRule(id: string, rule: TimerRuleWrite | TimerRuleDto): Promise<TimerRuleDto> {
     return this.request<unknown>(
       "PUT",
       `/api/v2/timers/rules/${encodeURIComponent(id)}`,
-      toTimerRuleWriteRequest(rule)
-    ).then((payload) => {
-      const saved = normalizeTimerRule(payload);
-      if (!saved) throw new Error("Timer rule response was empty");
-      return saved;
-    });
+      toTimerRuleWrite(rule as TimerRuleDto)
+    ).then((body) => normalizeTimerRule(body) ?? (body as TimerRuleDto));
   }
 
   setTimerRuleEnabled(id: string, enabled: boolean): Promise<TimerRuleDto> {
@@ -325,11 +333,7 @@ export class HydrotronicsApiClient {
       "PATCH",
       `/api/v2/timers/rules/${encodeURIComponent(id)}/enabled`,
       { enabled }
-    ).then((payload) => {
-      const saved = normalizeTimerRule(payload);
-      if (!saved) throw new Error("Timer rule response was empty");
-      return saved;
-    });
+    ).then((body) => normalizeTimerRule(body) ?? (body as TimerRuleDto));
   }
 
   deleteTimerRule(id: string): Promise<void> {
@@ -342,9 +346,33 @@ export class HydrotronicsApiClient {
   getTimerPreview(date: string, deviceKind?: DeviceKind): Promise<TimerPreviewResponse> {
     const qs = new URLSearchParams({ date });
     if (deviceKind) qs.set("deviceKind", deviceKind);
-    return this.request<unknown>("GET", `/api/v2/timers/preview?${qs.toString()}`).then(
-      normalizeTimerPreview
+    return this.request<unknown>("GET", `/api/v2/timers/preview?${qs.toString()}`).then((payload) =>
+      normalizeTimerPreview(payload)
     );
+  }
+
+  batchTimerRules(request: TimerBatchRequest): Promise<TimerBatchResponse> {
+    const body = {
+      rules: request.rules.map((rule) => toTimerRuleWrite(rule)),
+      replaceExisting: request.replaceExisting,
+      dryRun: request.dryRun,
+    };
+    return this.request<unknown>("POST", "/api/v2/timers/rules/batch", body).then((payload) => {
+      const record = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+      const created = Array.isArray(record.created) ? normalizeTimerRules(record.created) : [];
+      const updated = Array.isArray(record.updated) ? normalizeTimerRules(record.updated) : [];
+      const deleted = Array.isArray(record.deleted)
+        ? record.deleted.filter((id): id is string => typeof id === "string")
+        : Array.isArray(record.deletedIds)
+          ? record.deletedIds.filter((id): id is string => typeof id === "string")
+          : [];
+      return {
+        created,
+        updated,
+        deleted,
+        dryRun: record.dryRun === true || request.dryRun,
+      };
+    });
   }
 
   // --- Settings v2 routes (/api/v2/settings/*) ---
@@ -391,6 +419,73 @@ export class HydrotronicsApiClient {
       if (!still) throw new Error("Camera snapshot response was empty");
       return still;
     });
+  }
+
+  // --- Updates v2 routes (/api/v2/updates/*) ---
+
+  getUpdates(): Promise<UpdateInventoryDto> {
+    return this.request<unknown>("GET", "/api/v2/updates").then(normalizeUpdateInventory);
+  }
+
+  async checkUpdates(targets?: string[]): Promise<UpdateInventoryDto | UpdateCheckAcceptedDto> {
+    const body = targets && targets.length > 0 ? { targets } : undefined;
+    const payload = await this.request<unknown>("POST", "/api/v2/updates/check", body ?? {});
+    const rec = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
+    if (rec && rec.kind === "check" && typeof rec.jobId === "string") {
+      return {
+        jobId: rec.jobId,
+        kind: "check",
+        status: typeof rec.status === "string" ? rec.status : "running",
+        startedUtc: typeof rec.startedUtc === "string" ? rec.startedUtc : undefined,
+      };
+    }
+    return normalizeUpdateInventory(payload);
+  }
+
+  installUpdates(payload: {
+    targets: string[] | "all";
+    force?: boolean;
+  }): Promise<UpdateInstallAcceptedDto> {
+    return this.request<UpdateInstallAcceptedDto>("POST", "/api/v2/updates/install", payload);
+  }
+
+  getUpdateJob(jobId: string): Promise<UpdateJobDto> {
+    return this.request<unknown>("GET", `/api/v2/updates/jobs/${encodeURIComponent(jobId)}`).then((body) => {
+      const job = normalizeUpdateJob(body);
+      if (!job) throw new Error("Update job response was empty");
+      return job;
+    });
+  }
+
+  listUpdateJobs(limit = 20): Promise<UpdateJobListItemDto[]> {
+    return this.request<unknown>("GET", `/api/v2/updates/jobs?limit=${encodeURIComponent(String(limit))}`).then(
+      normalizeUpdateJobList
+    );
+  }
+
+  retryUpdateTarget(jobId: string, target: string, force = false): Promise<UpdateInstallAcceptedDto> {
+    const suffix = force ? "?force=true" : "";
+    return this.request<UpdateInstallAcceptedDto>(
+      "POST",
+      `/api/v2/updates/jobs/${encodeURIComponent(jobId)}/targets/${encodeURIComponent(target)}/retry${suffix}`
+    );
+  }
+
+  cancelUpdateJob(jobId: string): Promise<{ jobId: string; cancelRequested: boolean }> {
+    return this.request<{ jobId: string; cancelRequested: boolean }>(
+      "POST",
+      `/api/v2/updates/jobs/${encodeURIComponent(jobId)}/cancel`
+    );
+  }
+
+  async getUpdateSettings(): Promise<UpdateSettingsDto> {
+    const settings = await this.getSettings();
+    return settingsFromUnknown(settings.updates);
+  }
+
+  async putUpdateSettings(payload: UpdateSettingsDto): Promise<UpdateSettingsDto> {
+    const stored = await this.updateSettingsSection("updates", { ...payload, channel: "stable" });
+    return settingsFromUnknown(stored);
   }
 
   getCameraExportUrl(params: { from?: string; to?: string; fps?: number }): string {
