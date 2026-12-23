@@ -6,6 +6,7 @@ export type ScreenId =
   | "video"
   | "alarms"
   | "settings"
+  | "updates"
   | "system";
 
 export type SignalRState = "Connected" | "Connecting" | "Reconnecting" | "Disconnected";
@@ -362,7 +363,190 @@ export interface SettingsMap {
   airQuality?: Record<string, unknown>;
   timers?: Record<string, unknown>;
   network?: Record<string, unknown>;
+  updates?: Record<string, unknown>;
   [key: string]: Record<string, unknown> | undefined;
+}
+
+export type UpdateTargetId = string;
+
+export type UpdateState =
+  | "up-to-date"
+  | "available"
+  | "updating"
+  | "failed"
+  | "rolled-back"
+  | "blocked"
+  | "unknown";
+
+export type UpdateStage =
+  | "queued"
+  | "downloading"
+  | "verifying"
+  | "pushing"
+  | "waiting-safe-state"
+  | "installing"
+  | "restarting"
+  | "health-check"
+  | "done"
+  | "failed"
+  | "rolled-back"
+  | "skipped";
+
+export type UpdateJobStatus =
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "partial"
+  | "failed"
+  | "cancelled";
+
+export interface UpdateTargetDto {
+  target: UpdateTargetId;
+  displayName: string;
+  installMethod?: string;
+  currentVersion: string | null;
+  availableVersion: string | null;
+  releaseNotes: string | null;
+  releaseUrl?: string | null;
+  releasedUtc: string | null;
+  sizeBytes: number | null;
+  sha256?: string | null;
+  restartRequired: boolean;
+  online: boolean;
+  lastCheckedUtc: string | null;
+  updateState: UpdateState;
+  blockedReason: string | null;
+  managedByServer: boolean;
+}
+
+export interface UpdateInventoryDto {
+  lastCheckedUtc: string | null;
+  checkInProgress: boolean;
+  activeJobId: string | null;
+  serverHasInternet: boolean;
+  targets: UpdateTargetDto[];
+}
+
+export interface UpdateJobTargetDto {
+  target: UpdateTargetId;
+  order: number;
+  fromVersion: string | null;
+  toVersion: string | null;
+  stage: UpdateStage;
+  percent: number | null;
+  message?: string | null;
+  errorCode: string | null;
+  attempts?: number;
+  startedUtc?: string | null;
+  finishedUtc: string | null;
+  rolledBackTo: string | null;
+  seq?: number;
+}
+
+export interface UpdateJobDto {
+  jobId: string;
+  kind?: string;
+  status: UpdateJobStatus;
+  trigger?: string;
+  force?: boolean;
+  createdUtc?: string;
+  startedUtc?: string | null;
+  finishedUtc: string | null;
+  cancelRequested: boolean;
+  seq?: number;
+  serverRestart?: {
+    expected: boolean;
+    startedUtc: string | null;
+    backOnlineUtc: string | null;
+  };
+  targets: UpdateJobTargetDto[];
+}
+
+export interface UpdateJobListItemDto {
+  jobId: string;
+  kind?: string;
+  status: UpdateJobStatus;
+  trigger?: string;
+  createdUtc?: string;
+  finishedUtc?: string | null;
+  summary?: { done: number; failed: number; rolledBack: number; skipped: number };
+}
+
+export interface UpdateInstallAcceptedDto {
+  jobId: string;
+  status?: string;
+  createdUtc?: string;
+  targets?: string[];
+  statusUrl?: string;
+  retryOf?: string;
+}
+
+export interface UpdateCheckAcceptedDto {
+  jobId: string;
+  kind: "check";
+  status: string;
+  startedUtc?: string;
+}
+
+export interface UpdateProgressDto {
+  jobId: string;
+  target: string;
+  stage: UpdateStage | string;
+  percent: number | null;
+  error: { code: string; message?: string } | null;
+  seq: number;
+  timestampUtc: string;
+}
+
+export interface UpdateJobCompletedDto {
+  jobId: string;
+  status: UpdateJobStatus | string;
+  finishedUtc?: string;
+  targets?: Array<{
+    target: string;
+    stage: string;
+    fromVersion?: string | null;
+    toVersion?: string | null;
+    errorCode?: string | null;
+  }>;
+  serverVersion?: string | null;
+}
+
+export interface UpdatesAvailableDto {
+  checkedUtc?: string;
+  targets: Array<{
+    target: string;
+    currentVersion?: string | null;
+    availableVersion?: string | null;
+  }>;
+}
+
+export type UpdateAutoCheck = "off" | "hourly" | "daily" | "weekly";
+export type UpdateBusyPolicy = "wait" | "skip" | "proceed";
+
+export interface UpdateInstallWindowDto {
+  start: string;
+  end: string;
+  timeZone: string;
+}
+
+export interface UpdateSettingsDto {
+  autoCheck: UpdateAutoCheck;
+  installWindow: UpdateInstallWindowDto | null;
+  autoInstall: boolean;
+  skipWhileActuatorsBusy: boolean;
+  busyPolicy: UpdateBusyPolicy;
+  busyWaitMaxMinutes: number;
+  channel: "stable";
+}
+
+export interface DesktopUpdateStatus {
+  state: "idle" | "checking" | "available" | "downloading" | "ready" | "error" | "unsupported";
+  currentVersion: string;
+  availableVersion: string | null;
+  percent: number | null;
+  releaseNotes: string | null;
+  errorCode: string | null;
 }
 
 export interface ProfileSetpointDto {
@@ -397,6 +581,12 @@ declare global {
         defaultFilename: string
       ) => Promise<{ saved: boolean; filePath?: string; error?: string }>;
       onExportProgress: (callback: (percent: number) => void) => () => void;
+      getAppVersion?: () => Promise<string>;
+      checkDesktopUpdate?: () => Promise<DesktopUpdateStatus>;
+      downloadDesktopUpdate?: () => Promise<DesktopUpdateStatus>;
+      installDesktopUpdate?: () => Promise<void>;
+      getDesktopUpdateStatus?: () => Promise<DesktopUpdateStatus>;
+      onDesktopUpdateStatus?: (callback: (status: DesktopUpdateStatus) => void) => () => void;
     };
   }
 }
