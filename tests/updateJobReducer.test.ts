@@ -1,13 +1,24 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyJobCompleted,
   applyJobSnapshot,
   applyUpdateProgress,
   EMPTY_UPDATE_JOB_SESSION,
   markLocalSkip,
+  normalizeStage,
 } from "../src/utils/updateJobReducer";
 import { UpdateJobDto, UpdateProgressDto } from "../src/types/api";
-import { availableUpdateCount, isInstallableUpdate } from "../src/utils/updates";
-import { DEMO_UPDATE_INVENTORY_UNSUPPORTED } from "../src/utils/updateFixtures";
+import {
+  availableUpdateCount,
+  isInstallableUpdate,
+  stageChipLabel,
+  stepperIndex,
+  STEPPER_STAGES,
+} from "../src/utils/updates";
+import {
+  DEMO_UPDATE_INVENTORY_AVAILABLE,
+  DEMO_UPDATE_INVENTORY_UNSUPPORTED,
+} from "../src/utils/updateFixtures";
 
 const snapshot: UpdateJobDto = {
   jobId: "upd-1",
@@ -116,5 +127,76 @@ describe("update job reducer", () => {
     const relay = DEMO_UPDATE_INVENTORY_UNSUPPORTED.targets.find((item) => item.target.startsWith("relay-esp:"));
     expect(relay && isInstallableUpdate(relay)).toBe(false);
     expect(relay?.blockedReason).toBe("UPD_OTA_UNSUPPORTED");
+  });
+
+  it("counts only Updates center targets and ignores relay, camera, and sensor rows", () => {
+    expect(availableUpdateCount(DEMO_UPDATE_INVENTORY_AVAILABLE)).toBe(2);
+    const hidden = DEMO_UPDATE_INVENTORY_AVAILABLE.targets.filter((item) =>
+      ["relay", "camera", "sensor"].some((kind) => item.target === kind || item.target.startsWith(`${kind}-esp`))
+    );
+    expect(hidden.length).toBeGreaterThan(0);
+    expect(hidden.every((item) => !isInstallableUpdate(item))).toBe(true);
+  });
+
+  it("advances a server target from restarting to done without a health-check stage", () => {
+    let session = applyJobSnapshot(EMPTY_UPDATE_JOB_SESSION, {
+      ...snapshot,
+      targets: snapshot.targets.map((item) =>
+        item.target === "server-api" ? { ...item, stage: "restarting", seq: 20 } : item
+      ),
+    });
+    session = applyUpdateProgress(
+      session,
+      progress({ target: "server-api", seq: 21, stage: "restarting", percent: null })
+    );
+    expect(session.job?.targets[1].stage).toBe("restarting");
+    expect(STEPPER_STAGES.map((item) => item.label)).toEqual([
+      "Downloading",
+      "Verifying",
+      "Waiting for pumps to finish",
+      "Installing",
+      "Restarting",
+    ]);
+    expect(stepperIndex("restarting")).toBe(STEPPER_STAGES.findIndex((item) => item.id === "restarting"));
+
+    session = applyUpdateProgress(
+      session,
+      progress({ target: "server-api", seq: 22, stage: "done", percent: 100 })
+    );
+    expect(session.job?.targets[1].stage).toBe("done");
+
+    const completed = applyJobCompleted(session, {
+      jobId: "upd-1",
+      status: "succeeded",
+      finishedUtc: "2026-12-23T02:14:00Z",
+      targets: [{ target: "server-api", stage: "succeeded" }],
+    });
+    expect(completed.job?.status).toBe("succeeded");
+    expect(completed.job?.targets[1].stage).toBe("done");
+  });
+
+  it("treats a legacy health-check event as the Restarting step", () => {
+    expect(normalizeStage("health-check")).toBe("health-check");
+    expect(normalizeStage("health_check")).toBe("health-check");
+    expect(stepperIndex("health-check")).toBe(stepperIndex("restarting"));
+    expect(stepperIndex("health_check")).toBe(stepperIndex("restarting"));
+    expect(stageChipLabel("health-check", null)).toBe("Restarting");
+    expect(STEPPER_STAGES.some((item) => item.id === "health-check" || item.label === "Health check")).toBe(
+      false
+    );
+
+    let session = applyJobSnapshot(EMPTY_UPDATE_JOB_SESSION, {
+      ...snapshot,
+      targets: snapshot.targets.map((item) =>
+        item.target === "server-api" ? { ...item, stage: "restarting", seq: 20 } : item
+      ),
+    });
+    session = applyUpdateProgress(
+      session,
+      progress({ target: "server-api", seq: 21, stage: "health-check", percent: null })
+    );
+    expect(session.job?.targets[1].stage).toBe("health-check");
+    expect(stepperIndex(session.job!.targets[1].stage)).toBeGreaterThanOrEqual(0);
+    expect(stageChipLabel(session.job!.targets[1].stage, null)).toBe("Restarting");
   });
 });

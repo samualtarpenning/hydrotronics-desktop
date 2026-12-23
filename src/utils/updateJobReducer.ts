@@ -41,6 +41,9 @@ export function normalizeStage(stage: string | null | undefined): UpdateStage {
   if (stage === "health_check") return "health-check";
   if (stage === "rolled_back") return "rolled-back";
   if (stage === "waiting_reconnect") return "queued";
+  if (stage === "succeeded" || stage === "success" || stage === "complete" || stage === "completed") {
+    return "done";
+  }
   return "queued";
 }
 

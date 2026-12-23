@@ -1,7 +1,7 @@
 import React from "react";
 import { useApp } from "../context/AppContext";
 import { ScreenId } from "../types/api";
-import { formatClock, formatServerVersion } from "../utils/format";
+import { formatClock, formatUniversalVersion } from "../utils/format";
 import { ConnectionIndicator } from "./ConnectionIndicator";
 
 const SCREEN_TITLES: Record<ScreenId, string> = {
@@ -17,8 +17,8 @@ const SCREEN_TITLES: Record<ScreenId, string> = {
 };
 
 export const Header: React.FC = () => {
-  const { screen, systemStatus, serverClock, availableUpdateCount, setScreen } = useApp();
-  const versionLabel = formatServerVersion(systemStatus.serverVersion || systemStatus.version);
+  const { screen, serverClock, availableUpdateCount, universalServerVersion, setScreen } = useApp();
+  const versionLabel = formatUniversalVersion(universalServerVersion);
   const updateWord = availableUpdateCount === 1 ? "update" : "updates";
 
   return (

@@ -116,7 +116,18 @@ export function isDesktopTarget(target: string): boolean {
   return targetKind(target) === "desktop";
 }
 
+const UPDATES_CENTER_KINDS = new Set(["server", "timers", "kiosk", "desktop"]);
+
+export function isUpdatesCenterTarget(target: string): boolean {
+  return UPDATES_CENTER_KINDS.has(targetKind(target));
+}
+
+export function updatesCenterTargets<T extends { target: string }>(targets: T[] | null | undefined): T[] {
+  return (targets ?? []).filter((item) => isUpdatesCenterTarget(item.target));
+}
+
 export function isInstallableUpdate(target: UpdateTargetDto): boolean {
+  if (!isUpdatesCenterTarget(target.target)) return false;
   if (isUnsupportedTarget(target)) return false;
   if (target.updateState !== "available") return false;
   if (isDesktopTarget(target.target)) return true;
@@ -128,7 +139,7 @@ export function availableUpdateCount(
   desktopReadyToRestart = false
 ): number {
   if (!inventory) return 0;
-  return inventory.targets.filter((target) => {
+  return updatesCenterTargets(inventory.targets).filter((target) => {
     if (!isInstallableUpdate(target)) return false;
     if (isDesktopTarget(target.target) && desktopReadyToRestart) return false;
     return true;
@@ -137,7 +148,7 @@ export function availableUpdateCount(
 
 export function serverInstallableTargets(inventory: UpdateInventoryDto | null): UpdateTargetDto[] {
   if (!inventory) return [];
-  return inventory.targets.filter(
+  return updatesCenterTargets(inventory.targets).filter(
     (target) => isInstallableUpdate(target) && !isDesktopTarget(target.target)
   );
 }
@@ -152,7 +163,13 @@ export function sortInstallOrder(targets: string[]): string[] {
 }
 
 export function isTerminalStage(stage: string | null | undefined): boolean {
-  return stage === "done" || stage === "failed" || stage === "rolled-back" || stage === "skipped";
+  return (
+    stage === "done" ||
+    stage === "succeeded" ||
+    stage === "failed" ||
+    stage === "rolled-back" ||
+    stage === "skipped"
+  );
 }
 
 export function isActiveStage(stage: string | null | undefined): boolean {
@@ -165,13 +182,21 @@ export const STEPPER_STAGES: { id: UpdateStage | "waiting-safe-state"; label: st
   { id: "waiting-safe-state", label: "Waiting for pumps to finish" },
   { id: "installing", label: "Installing" },
   { id: "restarting", label: "Restarting" },
-  { id: "health-check", label: "Health check" },
 ];
 
+export function isLegacyHealthCheckStage(stage: string | null | undefined): boolean {
+  return stage === "health-check" || stage === "health_check";
+}
+
+export function displayStepperStage(stage: string): string {
+  if (stage === "pushing") return "installing";
+  if (isLegacyHealthCheckStage(stage)) return "restarting";
+  return stage;
+}
+
 export function stepperIndex(stage: string): number {
-  if (stage === "pushing") return STEPPER_STAGES.findIndex((s) => s.id === "installing");
-  const idx = STEPPER_STAGES.findIndex((s) => s.id === stage);
-  return idx;
+  const mapped = displayStepperStage(stage);
+  return STEPPER_STAGES.findIndex((s) => s.id === mapped);
 }
 
 export function stageChipLabel(stage: string, percent: number | null | undefined): string {
@@ -189,9 +214,9 @@ export function stageChipLabel(stage: string, percent: number | null | undefined
     case "installing":
       return percent != null ? `Installing ${Math.round(percent)}%` : "Installing";
     case "restarting":
-      return "Restarting";
     case "health-check":
-      return "Health check";
+    case "health_check":
+      return "Restarting";
     case "done":
       return "Done";
     case "failed":
@@ -206,7 +231,8 @@ export function stageChipLabel(stage: string, percent: number | null | undefined
 }
 
 export function overallJobProgress(job: UpdateJobDto | null): number {
-  if (!job || job.targets.length === 0) return 0;
+  const targets = updatesCenterTargets(job?.targets);
+  if (!job || targets.length === 0) return 0;
   const weights: Record<string, number> = {
     queued: 0,
     downloading: 0.25,
@@ -214,14 +240,15 @@ export function overallJobProgress(job: UpdateJobDto | null): number {
     "waiting-safe-state": 0.45,
     pushing: 0.55,
     installing: 0.7,
-    restarting: 0.85,
+    restarting: 0.9,
     "health-check": 0.95,
+    health_check: 0.95,
     done: 1,
     failed: 1,
     "rolled-back": 1,
     skipped: 1,
   };
-  const total = job.targets.reduce((sum, target) => {
+  const total = targets.reduce((sum, target) => {
     const base = weights[target.stage] ?? 0;
     if ((target.stage === "downloading" || target.stage === "installing" || target.stage === "pushing") && target.percent != null) {
       const start = target.stage === "downloading" ? 0.05 : 0.55;
@@ -230,7 +257,7 @@ export function overallJobProgress(job: UpdateJobDto | null): number {
     }
     return sum + base;
   }, 0);
-  return Math.round((total / job.targets.length) * 100);
+  return Math.round((total / targets.length) * 100);
 }
 
 export function jobIsRunning(job: UpdateJobDto | null): boolean {
@@ -239,7 +266,7 @@ export function jobIsRunning(job: UpdateJobDto | null): boolean {
 
 export function currentJobTarget(job: UpdateJobDto | null): UpdateJobTargetDto | null {
   if (!job) return null;
-  return job.targets.find((target) => isActiveStage(target.stage)) ?? null;
+  return updatesCenterTargets(job.targets).find((target) => isActiveStage(target.stage)) ?? null;
 }
 
 export function relayControllerUpdating(job: UpdateJobDto | null): boolean {
@@ -315,8 +342,45 @@ export function systemChipTarget(
   kind: "server" | "timers" | "kiosk" | "camera" | "relay" | "sensor" | "desktop"
 ): UpdateTargetDto | null {
   if (!inventory) return null;
+  if (!UPDATES_CENTER_KINDS.has(kind)) return null;
   return (
     inventory.targets.find((target) => targetKind(target.target) === kind && isInstallableUpdate(target)) ??
     null
   );
+}
+
+function nonemptyVersion(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  const trimmed = String(value).trim();
+  return trimmed ? trimmed : null;
+}
+
+export function serverApiCurrentVersion(inventory: UpdateInventoryDto | null | undefined): string | null {
+  const match = inventory?.targets.find((target) => targetKind(target.target) === "server");
+  return nonemptyVersion(match?.currentVersion ?? null);
+}
+
+export function resolveUniversalServerVersion(opts: {
+  serverVersion?: string | null;
+  statusVersion?: string | null;
+  inventory?: UpdateInventoryDto | null;
+  connected?: boolean;
+  localVersion?: string | null;
+}): string | null {
+  const live =
+    nonemptyVersion(opts.serverVersion) ??
+    nonemptyVersion(opts.statusVersion) ??
+    serverApiCurrentVersion(opts.inventory);
+  if (live) return live;
+  if (opts.connected === false) return nonemptyVersion(opts.localVersion);
+  return null;
+}
+
+export function displayCurrentUpdateVersion(
+  universal: string | null | undefined,
+  fallback?: string | null
+): string {
+  const chosen = nonemptyVersion(universal) ?? nonemptyVersion(fallback);
+  if (!chosen) return "—";
+  return formatUpdateVersion(chosen);
 }
