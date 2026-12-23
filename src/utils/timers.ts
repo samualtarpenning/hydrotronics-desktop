@@ -544,3 +544,22 @@ function normalizeComparable(rule: TimerRuleDto) {
     deviceKind: canonicalTimerDeviceKind(rule.deviceKind),
   };
 }
+
+const RULE_ID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+/** Reads conflicting rule ids from a 409 ProblemDetails body. */
+export function readConflictingRuleIds(body: string | undefined | null): string[] {
+  if (!body) return [];
+  try {
+    const parsed = JSON.parse(body) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const ids = (parsed as { conflictingRuleIds?: unknown }).conflictingRuleIds;
+      if (Array.isArray(ids)) {
+        return ids.filter((id): id is string => typeof id === "string" && id.length > 0);
+      }
+    }
+  } catch {
+    // Fall through to UUID scan of the raw body.
+  }
+  return [...new Set(body.match(RULE_ID_RE) ?? [])];
+}

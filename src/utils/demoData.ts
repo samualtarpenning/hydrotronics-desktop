@@ -17,6 +17,8 @@ import {
 export const DEMO_NOW_TIMERS = new Date(2026, 11, 22, 20, 3, 0);
 export const DEMO_NOW_VIDEO = new Date("2026-12-22T18:42:18-06:00");
 export const DEMO_NOW_CONTROLS = new Date("2026-12-22T18:56:00-06:00");
+export const DEMO_NOW_PENDING = new Date(2026, 11, 22, 19, 31, 0);
+export const DEMO_NOW_TIMEOUT = new Date(2026, 11, 22, 19, 32, 0);
 export const DEMO_LAST_CONNECTED = new Date("2026-12-22T18:52:00-06:00");
 
 export const DEMO_SYSTEM_STATUS: SystemStatusDto = {
@@ -55,7 +57,7 @@ export const DEMO_SYSTEM_STATUS: SystemStatusDto = {
   devices: [
     {
       nodeId: "esp-01",
-      name: "Tent Relays",
+      name: "Garden Relays",
       role: "relay",
       online: true,
       lastSeenUtc: "2026-12-22T18:27:56Z",
@@ -111,6 +113,72 @@ export const DEMO_READINGS: CurrentReadingsDto = {
   airQualityPercentOfBaseline: 102.3,
   airQualityAdvisoryState: "Normal",
 };
+
+export const DEMO_PENDING_ACTUATORS: ActuatorDto[] = [
+  {
+    id: "act-lights",
+    deviceId: "esp-01",
+    kind: "lights",
+    name: "Lights",
+    relayIndex: 0,
+    on: false,
+    online: true,
+    mode: "manual",
+    source: "Override",
+    reason: "Manual override.",
+    turnedOnAt: null,
+    override: { on: false, remainingSeconds: 1200, untilAuto: false },
+  },
+  {
+    id: "act-pump",
+    deviceId: "esp-01",
+    kind: "pump",
+    name: "Pumps",
+    relayIndex: 1,
+    on: false,
+    online: true,
+    mode: "manual",
+    source: "Override",
+    reason: "Manual override.",
+    turnedOnAt: null,
+    override: { on: false, remainingSeconds: 900, untilAuto: false },
+  },
+  {
+    id: "act-fan",
+    deviceId: "esp-01",
+    kind: "fan",
+    name: "Fans",
+    relayIndex: 2,
+    on: true,
+    online: true,
+    mode: "manual",
+    source: "Override",
+    reason: "Manual override.",
+    turnedOnAt: "2026-12-22T18:10:00Z",
+    override: { on: true, remainingSeconds: 1440, untilAuto: false },
+  },
+  {
+    id: "act-exhaust",
+    deviceId: "esp-01",
+    kind: "exhaust",
+    name: "Exhaust",
+    relayIndex: 3,
+    on: false,
+    online: false,
+    mode: "manual",
+    source: "Override",
+    reason: "Relay node is offline.",
+    turnedOnAt: null,
+    override: { on: false, remainingSeconds: 720, untilAuto: false },
+  },
+];
+
+export const DEMO_TIMEOUT_ACTUATORS: ActuatorDto[] = [
+  { ...DEMO_PENDING_ACTUATORS[0] },
+  { ...DEMO_PENDING_ACTUATORS[1] },
+  { ...DEMO_PENDING_ACTUATORS[2], on: true, reason: "Manual override." },
+  { ...DEMO_PENDING_ACTUATORS[3] },
+];
 
 export const DEMO_ACTUATORS: ActuatorDto[] = [
   {
@@ -286,6 +354,7 @@ export const DEMO_TIMER_PREVIEW: TimerPreviewResponse = {
         {
           startSecond: 6 * 3600,
           endSecond: 20 * 3600,
+          on: true,
           mode: "Window",
           ruleId: "rule-lights-1",
           label: "ON 06:00 – 20:00",
@@ -300,6 +369,7 @@ export const DEMO_TIMER_PREVIEW: TimerPreviewResponse = {
         {
           startSecond: 0,
           endSecond: 6 * 3600,
+          on: true,
           mode: "Interval",
           ruleId: "rule-pump-2",
           onSeconds: 30,
@@ -308,6 +378,7 @@ export const DEMO_TIMER_PREVIEW: TimerPreviewResponse = {
         {
           startSecond: 6 * 3600,
           endSecond: 20 * 3600,
+          on: true,
           mode: "Interval",
           ruleId: "rule-pump-1",
           onSeconds: 45,
@@ -316,6 +387,7 @@ export const DEMO_TIMER_PREVIEW: TimerPreviewResponse = {
         {
           startSecond: 20 * 3600,
           endSecond: 24 * 3600,
+          on: true,
           mode: "Interval",
           ruleId: "rule-pump-2",
           onSeconds: 30,
@@ -331,6 +403,7 @@ export const DEMO_TIMER_PREVIEW: TimerPreviewResponse = {
         {
           startSecond: 6 * 3600,
           endSecond: 12 * 3600 + 28 * 60,
+          on: true,
           mode: "Interval",
           ruleId: "rule-fan-1",
           onSeconds: 300,
@@ -339,6 +412,7 @@ export const DEMO_TIMER_PREVIEW: TimerPreviewResponse = {
         {
           startSecond: 12 * 3600 + 28 * 60,
           endSecond: 24 * 3600,
+          on: true,
           mode: "OverrideOn",
           label: "Manual ON · until 12:52 PM",
         },
@@ -352,6 +426,7 @@ export const DEMO_TIMER_PREVIEW: TimerPreviewResponse = {
         {
           startSecond: 7 * 3600,
           endSecond: 12 * 3600 + 28 * 60,
+          on: true,
           mode: "Window",
           ruleId: "rule-exhaust-1",
           label: "ON 07:00 – 20:00",
@@ -359,6 +434,7 @@ export const DEMO_TIMER_PREVIEW: TimerPreviewResponse = {
         {
           startSecond: 12 * 3600 + 28 * 60,
           endSecond: 24 * 3600,
+          on: false,
           mode: "OverrideOff",
           label: "Manual OFF · 12 min left",
         },
@@ -444,7 +520,7 @@ export const DEMO_ALERTS: AlertDto[] = [
     severity: "warning",
     category: "crop",
     title: "Humidity high",
-    message: "Tent humidity 81% exceeds fruiting target ceiling of 70%",
+    message: "Garden humidity 81% exceeds fruiting target ceiling of 70%",
     metric: "humidity",
     value: 81,
     threshold: 70,
@@ -498,7 +574,7 @@ export const DEMO_HISTORY: Record<string, HistoryPointDto[]> = {
 
 export const DEMO_SETTINGS: SettingsMap = {
   general: {
-    tentName: "Strawberry Tent 1",
+    tentName: "Strawberry Garden 1",
     temperatureUnit: "F",
     activeStage: "Fruiting",
     cultivar: "Day-neutral (Albion)",

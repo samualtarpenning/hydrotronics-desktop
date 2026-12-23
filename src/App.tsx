@@ -10,6 +10,7 @@ import { VideoScreen } from "./screens/VideoScreen";
 import { AlarmsScreen } from "./screens/AlarmsScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
 import { SystemScreen } from "./screens/SystemScreen";
+import { UpdatesScreen } from "./screens/UpdatesScreen";
 import { ConnectionBanner } from "./components/ConnectionBanner";
 import { ConnectionAnnouncer } from "./components/ConnectionAnnouncer";
 
@@ -33,6 +34,8 @@ const ActiveScreen: React.FC = () => {
       return <AlarmsScreen />;
     case "settings":
       return <SettingsScreen />;
+    case "updates":
+      return <UpdatesScreen />;
     case "system":
       return <SystemScreen />;
   }

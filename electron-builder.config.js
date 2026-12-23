@@ -20,4 +20,11 @@ module.exports = {
   win: {
     target: ["nsis", "portable"],
   },
+  publish: [
+    {
+      provider: "github",
+      owner: "samualtarpenning",
+      repo: "hydrotronics-desktop",
+    },
+  ],
 };

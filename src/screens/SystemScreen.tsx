@@ -14,8 +14,10 @@ import {
   RouterIcon,
   SensorBoardIcon,
   ServerIcon,
+  UpdateIcon,
   WifiIcon,
 } from "../components/Icons";
+import { systemChipTarget, targetKind } from "../utils/updates";
 import {
   connectionPresentation,
   liveUpdatesLabel,
@@ -140,6 +142,28 @@ function TopologyRow({
   );
 }
 
+function UpdateAvailableChip({
+  kind,
+  onOpen,
+}: {
+  kind: "server" | "timers" | "kiosk" | "camera" | "relay" | "sensor";
+  onOpen: (target: string) => void;
+}) {
+  const { updateInventory } = useApp();
+  const match = systemChipTarget(updateInventory, kind);
+  if (!match) return null;
+  return (
+    <button
+      type="button"
+      className="sys-update-chip"
+      onClick={() => onOpen(targetKind(match.target))}
+    >
+      <UpdateIcon size={11} />
+      Update available
+    </button>
+  );
+}
+
 export const SystemScreen: React.FC = () => {
   const {
     connectionStatus,
@@ -157,7 +181,13 @@ export const SystemScreen: React.FC = () => {
     calibrations,
     settings,
     setScreen,
+    setFocusUpdateTarget,
   } = useApp();
+
+  const openUpdates = (target: string) => {
+    setFocusUpdateTarget(target);
+    setScreen("updates");
+  };
 
   const connected = connectionStatus === "connected";
   const presentation = connectionPresentation(connectionStatus);
@@ -289,6 +319,7 @@ export const SystemScreen: React.FC = () => {
           <header className="sys-card-head">
             <ServerIcon size={16} color="#7A8596" />
             <span>SERVER RUNTIME</span>
+            <UpdateAvailableChip kind="server" onOpen={openUpdates} />
             <HealthBadge pill={healthPill} />
           </header>
           <div className="sys-hero-row runtime">
@@ -443,6 +474,7 @@ export const SystemScreen: React.FC = () => {
               <div className="sys-device-body">
                 <div className="sys-device-title-row">
                   <div className="sys-device-name">4-Relay Controller</div>
+                  <UpdateAvailableChip kind="relay" onOpen={openUpdates} />
                   {relayOnline == null ? (
                     <span className="sys-pill tone-none">NO STATUS</span>
                   ) : (
@@ -453,7 +485,7 @@ export const SystemScreen: React.FC = () => {
                 </div>
                 <div className="sys-device-sub">
                   {[
-                    relayDevice?.name ?? "Tent Relays",
+                    relayDevice?.name ?? "Garden Relays",
                     heartbeatAge ? `heartbeat ${heartbeatAge}` : null,
                     timersHealthy == null
                       ? null
@@ -494,6 +526,7 @@ export const SystemScreen: React.FC = () => {
             <div className="sys-device-body">
               <div className="sys-device-title-row">
                 <div className="sys-device-name">Sensor Board</div>
+                <UpdateAvailableChip kind="sensor" onOpen={openUpdates} />
                 {sensorOnline == null ? (
                   <span className="sys-pill tone-none">NO STATUS</span>
                 ) : (
@@ -546,6 +579,7 @@ export const SystemScreen: React.FC = () => {
             <div className="sys-device-body">
               <div className="sys-device-title-row">
                 <div className="sys-device-name">Camera · live stream</div>
+                <UpdateAvailableChip kind="camera" onOpen={openUpdates} />
                 {cameraConfig ? (
                   <span className={`sys-pill ${cameraConfig.enabled ? "tone-stream" : "tone-none"}`}>
                     {cameraConfig.enabled ? "STREAM READY" : "DISABLED"}
@@ -628,7 +662,12 @@ export const SystemScreen: React.FC = () => {
             title="Touchscreen kiosk"
             line2="800×480 display · local LAN"
             line3="Status not available"
-            pill={<span className="sys-pill tone-none">NO STATUS</span>}
+            pill={
+              <>
+                <UpdateAvailableChip kind="kiosk" onOpen={openUpdates} />
+                <span className="sys-pill tone-none">NO STATUS</span>
+              </>
+            }
           />
           </div>
 
@@ -662,6 +701,7 @@ export const SystemScreen: React.FC = () => {
                     TimersService ·{" "}
                     {timersHealthy == null ? "Status not available" : timersHealthy ? "Healthy" : "Check"} · :
                     {timersPort}
+                    <UpdateAvailableChip kind="timers" onOpen={openUpdates} />
                   </span>
                 )}
               <span className="sys-service">

@@ -10,6 +10,7 @@ import {
   SystemIcon,
   TimersIcon,
   TrendsIcon,
+  UpdateIcon,
   VideoIcon,
 } from "./Icons";
 
@@ -49,6 +50,7 @@ const NAV_GROUPS: NavGroup[] = [
     label: "SYSTEM",
     items: [
       { id: "settings", label: "Settings", icon: SettingsIcon },
+      { id: "updates", label: "Updates", icon: UpdateIcon },
       { id: "system", label: "System", icon: SystemIcon },
     ],
   },
@@ -61,7 +63,7 @@ function alarmBadgeLabel(count: number): string {
 const APP_VERSION = "1.0.0";
 
 export const Sidebar: React.FC = () => {
-  const { screen, setScreen, activeUnackCount } = useApp();
+  const { screen, setScreen, activeUnackCount, availableUpdateCount } = useApp();
 
   return (
     <aside className="sidebar">
@@ -94,6 +96,14 @@ export const Sidebar: React.FC = () => {
                   <span className="nav-item-label">{item.label}</span>
                   {item.id === "alarms" && activeUnackCount > 0 && (
                     <span className="nav-alarm-badge num">{alarmBadgeLabel(activeUnackCount)}</span>
+                  )}
+                  {item.id === "updates" && availableUpdateCount > 0 && (
+                    <span
+                      className="nav-update-badge num"
+                      aria-label={`${availableUpdateCount} updates available`}
+                    >
+                      {alarmBadgeLabel(availableUpdateCount)}
+                    </span>
                   )}
                 </button>
               );

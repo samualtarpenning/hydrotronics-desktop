@@ -281,7 +281,7 @@ export const VideoScreen: React.FC = () => {
       >
         <img
           src={imgSrc}
-          alt="Tent camera fullscreen"
+          alt="Garden camera fullscreen"
           style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }}
         />
         <button
@@ -387,7 +387,7 @@ export const VideoScreen: React.FC = () => {
             ) : (
               <img
                 src={liveStreamSrc}
-                alt="Live tent camera feed"
+                alt="Live garden camera feed"
                 onError={() => setStreamError(true)}
                 onLoad={() => setStreamError(false)}
                 style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
@@ -436,7 +436,7 @@ export const VideoScreen: React.FC = () => {
                 color: "#E5EAF2",
               }}
             >
-              Tent Cam · Live
+              Garden Cam
             </div>
 
             {/* Bottom-left Updated timestamp */}
@@ -485,11 +485,11 @@ export const VideoScreen: React.FC = () => {
             </button>
           </div>
 
-          {/* Tent now Telemetry & Actions Card */}
+          {/* Garden now Telemetry & Actions Card */}
           <section className="card" style={{ padding: "14px 18px", flex: 1, display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
-                <h2 style={{ fontSize: 16, fontWeight: 600 }}>Tent now</h2>
+                <h2 style={{ fontSize: 16, fontWeight: 600 }}>Garden now</h2>
                 <span className="ter num" style={{ fontSize: 12 }}>
                   Updated {formatClock(serverClock)}
                 </span>
@@ -1218,7 +1218,7 @@ export const VideoScreen: React.FC = () => {
 
             <div style={{ marginTop: 16 }}>
               <div className="ter" style={{ fontSize: 11, fontWeight: 600, letterSpacing: 0.7, marginBottom: 10 }}>
-                TENT AT CAPTURE
+                GARDEN AT CAPTURE
               </div>
 
               <div style={{ display: "flex", flexDirection: "column" }}>

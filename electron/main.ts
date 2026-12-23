@@ -7,6 +7,13 @@ import {
   getHydrotronicsConfig,
   loadHydrotronicsEnv,
 } from "./env";
+import {
+  checkDesktopUpdate,
+  downloadDesktopUpdate,
+  getDesktopUpdateStatus,
+  installDesktopUpdate,
+  setupDesktopUpdates,
+} from "./desktopUpdates";
 
 function loadEnv(): void {
   loadHydrotronicsEnv({
@@ -126,6 +133,13 @@ async function stopApiProxy(): Promise<void> {
 }
 
 ipcMain.handle("hydrotronics:get-config", () => getRendererConfig());
+ipcMain.handle("hydrotronics:get-app-version", () => app.getVersion());
+ipcMain.handle("hydrotronics:desktop-update-status", () => getDesktopUpdateStatus());
+ipcMain.handle("hydrotronics:desktop-update-check", () => checkDesktopUpdate());
+ipcMain.handle("hydrotronics:desktop-update-download", () => downloadDesktopUpdate());
+ipcMain.handle("hydrotronics:desktop-update-install", () => {
+  installDesktopUpdate();
+});
 
 ipcMain.handle(
   "hydrotronics:export-mp4",
@@ -211,6 +225,7 @@ app.whenReady().then(async () => {
   });
 
   registerAuthHeaderInterceptor();
+  setupDesktopUpdates(() => mainWindow);
   createWindow();
 
   app.on("activate", () => {

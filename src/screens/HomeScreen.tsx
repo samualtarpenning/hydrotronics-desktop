@@ -5,6 +5,14 @@ import { celsiusToFahrenheit, formatClock, formatTempF } from "../utils/format";
 import { canonicalMetric, isMetricInstalled } from "../utils/readingsNormalize";
 import { isLightsKind, sortActuatorsByRelayIndex } from "../utils/actuators";
 import { ExhaustIcon, FanIcon, LightsIcon, PumpIcon } from "../components/Icons";
+import { PendingChip, RelayProgressLine } from "../components/RelayPending";
+import {
+  commandFor,
+  homePendingLine,
+  isManualMode,
+  isPendingCommand,
+  pendingChipLabel,
+} from "../utils/relayCommand";
 
 function findMetric(metrics: DashboardMetricDto[], name: string): DashboardMetricDto | undefined {
   const key = canonicalMetric(name);
@@ -54,7 +62,16 @@ function statusFromMetric(
 }
 
 export const HomeScreen: React.FC = () => {
-  const { readings, dashboardMetrics, actuators, serverClock, setScreen, connectionStatus } = useApp();
+  const {
+    readings,
+    dashboardMetrics,
+    actuators,
+    serverClock,
+    setScreen,
+    connectionStatus,
+    relayCommands,
+    relayAnnouncement,
+  } = useApp();
 
   const tempMetric = findMetric(dashboardMetrics, "temperature");
   const humMetric = findMetric(dashboardMetrics, "humidity");
@@ -170,6 +187,9 @@ export const HomeScreen: React.FC = () => {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div className="sr-only" aria-live="polite">
+        {relayAnnouncement}
+      </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 14 }}>
         {metricCards.map((c) => (
           <section key={c.label} className="card" style={{ padding: 18 }}>
@@ -234,26 +254,43 @@ export const HomeScreen: React.FC = () => {
         >
           {relayCards.map((act) => {
             const Icon = iconFor(act.kind);
-            const isManual = act.mode?.toLowerCase() === "manual";
+            const command = commandFor(relayCommands, act.id);
+            const pending = isPendingCommand(command) ? command : null;
+            const isManual = pending ? isManualMode(pending.prevMode) : isManualMode(act.mode);
+            const displayOn = pending ? pending.prevOn : act.on;
             return (
-              <div key={act.id} className="well" style={{ padding: 14 }}>
+              <div
+                key={act.id}
+                className={`well${pending ? " relay-mini-pending" : ""}`}
+                style={{ padding: 14 }}
+                aria-busy={pending ? true : undefined}
+              >
+                {pending && <RelayProgressLine thin />}
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 600, fontSize: 14 }}>
-                    <Icon size={16} color={act.on ? "#2F9BFF" : "#9BA6B5"} />
+                    <Icon size={16} color={displayOn && act.online !== false ? "#2F9BFF" : "#9BA6B5"} />
                     {act.name}
                   </span>
                   <span className={`badge ${isManual ? "manual" : "auto"}`}>
                     {isManual ? "MANUAL" : "AUTO"}
                   </span>
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12 }}>
-                  <span className={`dot ${act.online === false ? "offline" : act.on ? "on" : "off"}`} />
-                  <span style={{ fontSize: 18, fontWeight: 600 }}>
-                    {act.online === false ? "Offline" : act.on ? "ON" : "OFF"}
-                  </span>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12, minHeight: 24 }}>
+                  {pending ? (
+                    <PendingChip label={pendingChipLabel(pending, act)} />
+                  ) : (
+                    <>
+                      <span className={`dot ${act.online === false ? "offline" : act.on ? "on" : "off"}`} />
+                      <span style={{ fontSize: 18, fontWeight: 600 }}>
+                        {act.online === false ? "Offline" : act.on ? "ON" : "OFF"}
+                      </span>
+                    </>
+                  )}
                 </div>
-                <div className="ter" style={{ fontSize: 12, marginTop: 6 }}>
-                  Relay {act.relayIndex} · {act.reason || (act.on ? "Active" : "Idle")}
+                <div className="ter" style={{ fontSize: 12, marginTop: 6, lineHeight: "16px" }}>
+                  {pending
+                    ? homePendingLine(act, pending)
+                    : `Relay ${act.relayIndex} · ${act.reason || (act.on ? "Active" : "Idle")}`}
                 </div>
               </div>
             );

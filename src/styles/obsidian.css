@@ -400,6 +400,19 @@ button:disabled {
   background: #0f2340;
 }
 
+.badge.pend {
+  border-color: #6e4a10;
+  color: #ffb84d;
+  background: #241b0d;
+  letter-spacing: 0.3px;
+  gap: 4px;
+  min-width: max-content;
+}
+
+.badge.flashOn {
+  box-shadow: 0 0 0 3px rgba(47, 155, 255, 0.28);
+}
+
 .badge.relayOff {
   border-color: #3a4452;
   color: #9ba6b5;
@@ -1540,6 +1553,159 @@ button:disabled {
   border-top-color: #7e322c;
 }
 
+.card.relay-pending {
+  overflow: hidden;
+  border-color: #6b4e17;
+  border-top-color: #8a6420;
+}
+
+.card.relay-flash {
+  border-color: #2f7fd6;
+  border-top-color: #4c97ea;
+  box-shadow: 0 0 0 2px rgba(47, 155, 255, 0.3), 0 0 22px rgba(47, 155, 255, 0.16);
+}
+
+.well.relay-mini-pending {
+  position: relative;
+  overflow: hidden;
+  border-color: #6b4e17;
+}
+
+.relay-progress-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  overflow: hidden;
+  background: rgba(255, 159, 10, 0.16);
+  pointer-events: none;
+}
+
+.relay-progress-line.thin {
+  height: 2px;
+}
+
+.relay-progress-line i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 38%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, rgba(255, 184, 77, 0), #ffb84d 45%, #ffd89a 55%, rgba(255, 184, 77, 0));
+  animation: relay-pend-sweep 1.4s linear infinite;
+}
+
+@keyframes relay-pend-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(280%);
+  }
+}
+
+.relay-spin {
+  display: inline-block;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 184, 77, 0.28);
+  border-top-color: #ffb84d;
+  box-sizing: border-box;
+  animation: relay-spin 0.7s linear infinite;
+}
+
+@keyframes relay-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.relay-hourglass {
+  display: inline-flex;
+  flex: none;
+  color: #ffb84d;
+}
+
+.relay-hourglass svg {
+  width: 100%;
+  height: 100%;
+}
+
+.relay-busy-reduced {
+  display: none;
+}
+
+.relay-busy-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.elev.relay-busy,
+.seg-btn.relay-busy {
+  background: linear-gradient(#2e2a1f, #26231b);
+  border-color: #8a6420;
+  border-top-color: #a87a28;
+  color: #ffd08a;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 0 4px;
+}
+
+.elev.relay-pending-disabled,
+.seg-btn.relay-pending-disabled {
+  background: #1b222c;
+  border-color: #28313d;
+  border-top-color: #28313d;
+  color: #66707f;
+  cursor: not-allowed;
+}
+
+.elev.relay-pending-disabled:hover,
+.elev.relay-busy:hover {
+  filter: none;
+}
+
+.seg-btn.sel.relay-pending-disabled {
+  background: #1f2733;
+  color: #6e7887;
+}
+
+.seg-btn.sel-amber.relay-pending-disabled {
+  background: #4a3512;
+  border-color: #5c4317;
+  color: #9c7a3a;
+}
+
+.relay-pending-status {
+  color: #d9b77a;
+  font-size: 13px;
+}
+
+.relay-pending-status .elapsed {
+  color: #7a8596;
+}
+
+.cmd-error-row.stacked {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+}
+
+.cmd-error-details.stacked-details {
+  margin-top: 6px;
+  white-space: nowrap;
+}
+
+.cmd-error-stacked-spacer {
+  flex: 1;
+}
+
+.cmd-error-row.stacked .cmd-error-details-toggle {
+  margin-top: 0;
+}
+
 .controls-grid.paused button:disabled {
   opacity: 0.42;
 }
@@ -1653,6 +1819,25 @@ button:disabled {
   }
   .conn-pill,
   .conn-pill-chevron {
+    transition: none;
+  }
+  .relay-busy-motion {
+    display: none;
+  }
+  .relay-busy-reduced {
+    display: inline-flex;
+  }
+  .relay-spin,
+  .relay-progress-line i {
+    animation: none;
+  }
+  .relay-progress-line i {
+    left: 0;
+    width: 100%;
+    background: rgba(255, 184, 77, 0.75);
+  }
+  .card.relay-flash,
+  .badge.flashOn {
     transition: none;
   }
 }
