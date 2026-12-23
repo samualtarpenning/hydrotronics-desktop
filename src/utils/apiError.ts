@@ -1,4 +1,4 @@
-import { ApiError } from "../services/apiClient";
+import { toFriendlyError } from "./friendlyError";
 
 export interface ProblemDetails {
   type?: string;
@@ -34,6 +34,7 @@ export function parseProblemDetails(body: string | undefined | null): ProblemDet
   }
 }
 
+/** Kept for callers that still parse a body internally. Never use the result as UI copy. */
 export function formatProblemDetails(problem: ProblemDetails): string | null {
   const title = problem.title?.trim() || "";
   const detail = problem.detail?.trim() || "";
@@ -42,29 +43,7 @@ export function formatProblemDetails(problem: ProblemDetails): string | null {
   return null;
 }
 
-/** User-facing error text from an API failure. Prefers ProblemDetails title/detail. */
+/** User-facing error text. Never returns a response body or Error.message. */
 export function formatApiError(error: unknown): string {
-  if (error instanceof ApiError) {
-    const problem = parseProblemDetails(error.body);
-    const fromProblem = problem ? formatProblemDetails(problem) : null;
-    if (fromProblem) return fromProblem;
-    return `HTTP ${error.status}`;
-  }
-
-  if (error && typeof error === "object" && "status" in error) {
-    const status = (error as { status?: unknown }).status;
-    const body = (error as { body?: unknown }).body;
-    if (typeof body === "string") {
-      const problem = parseProblemDetails(body);
-      const fromProblem = problem ? formatProblemDetails(problem) : null;
-      if (fromProblem) return fromProblem;
-    }
-    if (typeof status === "number") return `HTTP ${status}`;
-  }
-
-  if (error instanceof Error && error.message.trim()) {
-    return error.message;
-  }
-
-  return "Request failed";
+  return toFriendlyError(error).message;
 }

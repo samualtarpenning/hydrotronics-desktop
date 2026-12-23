@@ -8,9 +8,9 @@ import {
   formatShortDate,
   formatTempF,
 } from "../utils/format";
+import { toFriendlyError } from "../utils/friendlyError";
 import {
   CameraIcon,
-  CloudIcon,
   DownloadIcon,
   ExpandIcon,
   MoonIcon,
@@ -48,6 +48,7 @@ export const VideoScreen: React.FC = () => {
   const [fullscreen, setFullscreen] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [streamError, setStreamError] = useState(false);
+  const [captureError, setCaptureError] = useState<string | null>(null);
 
   // Time-lapse controls
   const [dateRange, setDateRange] = useState<DateRange>("14d");
@@ -187,6 +188,7 @@ export const VideoScreen: React.FC = () => {
   const handleCaptureStill = async () => {
     if (capturing) return;
     setCapturing(true);
+    setCaptureError(null);
     try {
       if (demoMode) {
         const fake: CameraStillDto = {
@@ -208,6 +210,8 @@ export const VideoScreen: React.FC = () => {
       }
       const captured = await api.captureCameraSnapshot();
       setStills((prev) => (prev.some((s) => s.id === captured.id) ? prev : [...prev, captured]));
+    } catch (error) {
+      setCaptureError(toFriendlyError(error).message);
     } finally {
       setCapturing(false);
     }
@@ -334,7 +338,7 @@ export const VideoScreen: React.FC = () => {
                 <span>{signalRState === "Connected" && !streamError ? "Healthy" : "Reconnecting"}</span>
               </div>
               <div className="header-pill num" style={{ height: 34, fontSize: 13 }}>
-                <span className="sec" style={{ fontWeight: 500 }}>Cloudflare latency</span>
+                <span className="sec" style={{ fontWeight: 500 }}>Latency</span>
                 <span style={{ color: latencyColor === "#30D158" ? "#F5F7FA" : latencyColor }}>
                   {latencyMs} ms
                 </span>
@@ -369,7 +373,7 @@ export const VideoScreen: React.FC = () => {
                 }}
               >
                 <div style={{ fontSize: 15, fontWeight: 600 }}>
-                  Can&apos;t reach the server through Cloudflare
+                  Can&apos;t reach the grow server
                 </div>
                 <button
                   type="button"
@@ -432,8 +436,7 @@ export const VideoScreen: React.FC = () => {
                 color: "#E5EAF2",
               }}
             >
-              <CloudIcon size={14} color="#D6DDE7" />
-              Tent Cam · via Cloudflare
+              Tent Cam · Live
             </div>
 
             {/* Bottom-left Updated timestamp */}
@@ -510,6 +513,11 @@ export const VideoScreen: React.FC = () => {
                 {capturing ? "Capturing…" : "Capture still"}
               </button>
             </div>
+            {captureError && (
+              <div className="danger" role="alert" style={{ fontSize: 13, fontWeight: 600, marginTop: 8 }}>
+                {captureError}
+              </div>
+            )}
 
             {/* 5 Metric Columns */}
             <div
@@ -624,7 +632,7 @@ export const VideoScreen: React.FC = () => {
               </div>
 
               <div>
-                <div className="ter" style={{ fontSize: 11 }}>Cloudflare latency</div>
+                <div className="ter" style={{ fontSize: 11 }}>Latency</div>
                 <div className="num" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 14, fontWeight: 600, marginTop: 3 }}>
                   <SignalBarsIcon size={14} color={latencyColor} />
                   {latencyMs} ms

@@ -252,6 +252,89 @@ export const DownloadIcon: React.FC<IconProps> = ({ size = 16, color = "currentC
   </svg>
 );
 
+export const CheckCircleIcon: React.FC<IconProps> = ({ size = 16, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="8.2" />
+    <path d="m8.6 12.2 2.3 2.3 4.6-5" />
+  </svg>
+);
+
+export const SyncIcon: React.FC<IconProps> = ({ size = 16, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M20 12a8 8 0 0 0-13.5-5.8" />
+    <path d="M6.2 4.8v3.8H10" />
+    <path d="M4 12a8 8 0 0 0 13.5 5.8" />
+    <path d="M17.8 19.2v-3.8H14" />
+  </svg>
+);
+
+export const SignalSlashIcon: React.FC<IconProps> = ({ size = 16, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M5 12.5a9.5 9.5 0 0 1 4.2-2.3" />
+    <path d="M14.8 10.2A9.5 9.5 0 0 1 19 12.5" />
+    <path d="M8.2 15.4a5.5 5.5 0 0 1 2.2-1.2" />
+    <path d="M13.8 14.3a5.5 5.5 0 0 1 2 1.1" />
+    <circle cx="12" cy="18.2" r="1" fill={color} stroke="none" />
+    <path d="M4 4.5 20 19.5" />
+  </svg>
+);
+
+export const LockIcon: React.FC<IconProps> = ({ size = 16, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="5" y="11" width="14" height="9" rx="2" />
+    <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+  </svg>
+);
+
+export const AlertTriangleIcon: React.FC<IconProps> = ({ size = 16, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 4.2 21 19.2H3L12 4.2z" />
+    <path d="M12 10v4.2" />
+    <circle cx="12" cy="16.6" r="0.7" fill={color} stroke="none" />
+  </svg>
+);
+
+export const AlertCircleIcon: React.FC<IconProps> = ({ size = 16, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="8.2" />
+    <path d="M12 8.2v4.4" />
+    <circle cx="12" cy="15.8" r="0.7" fill={color} stroke="none" />
+  </svg>
+);
+
+export const ChevronDownIcon: React.FC<IconProps> = ({ size = 12, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+    <path d="m6 9 6 6 6-6" />
+  </svg>
+);
+
+export const ChevronRightIcon: React.FC<IconProps> = ({ size = 12, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+    <path d="m9 6 6 6-6 6" />
+  </svg>
+);
+
+export const CloseIcon: React.FC<IconProps> = ({ size = 14, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2.1" strokeLinecap="round">
+    <path d="M6 6l12 12M18 6 6 18" />
+  </svg>
+);
+
+export const RefreshIcon: React.FC<IconProps> = ({ size = 14, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M20 12a8 8 0 1 1-2.2-5.5" />
+    <path d="M20 5v5h-5" />
+  </svg>
+);
+
+export const GlobeIcon: React.FC<IconProps> = ({ size = 16, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="8.2" />
+    <path d="M3.8 12h16.4" />
+    <path d="M12 3.8c2.4 2.4 3.6 5.2 3.6 8.2s-1.2 5.8-3.6 8.2c-2.4-2.4-3.6-5.2-3.6-8.2s1.2-5.8 3.6-8.2z" />
+  </svg>
+);
+
 export const SignalBarsIcon: React.FC<{ size?: number; color?: string }> = ({
   size = 15,
   color = "#30D158",

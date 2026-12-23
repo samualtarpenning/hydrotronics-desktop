@@ -33,11 +33,17 @@ import {
 } from "../utils/apiNormalize";
 import { normalizeCurrentReadings } from "../utils/readingsNormalize";
 
+export type ApiRequestOutcome =
+  | { ok: true; status: number }
+  | { ok: false; status: number | null; kind: "http" | "network" | "timeout" };
+
 export interface ApiClientOptions {
   baseUrl: string;
   apiKey?: string;
   fetchImpl?: typeof fetch;
   onLatencyMs?: (ms: number) => void;
+  onRequestOutcome?: (outcome: ApiRequestOutcome) => void;
+  timeoutMs?: number;
 }
 
 export class ApiError extends Error {
@@ -51,17 +57,35 @@ export class ApiError extends Error {
   }
 }
 
+export class ApiTimeoutError extends Error {
+  constructor() {
+    super("Timed out");
+    this.name = "TimeoutError";
+  }
+}
+
+export class ApiNetworkError extends Error {
+  constructor() {
+    super("Network error");
+    this.name = "NetworkError";
+  }
+}
+
 export class HydrotronicsApiClient {
   private readonly baseUrl: string;
   private readonly apiKey?: string;
   private readonly fetchImpl: typeof fetch;
   private readonly onLatencyMs?: (ms: number) => void;
+  private readonly onRequestOutcome?: (outcome: ApiRequestOutcome) => void;
+  private readonly timeoutMs: number;
 
   constructor(options: ApiClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.apiKey = options.apiKey;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.onLatencyMs = options.onLatencyMs;
+    this.onRequestOutcome = options.onRequestOutcome;
+    this.timeoutMs = options.timeoutMs ?? 10_000;
   }
 
   public buildUrl(path: string): string {
@@ -94,11 +118,29 @@ export class HydrotronicsApiClient {
     );
 
     const started = performance.now();
-    const res = await this.fetchImpl(url, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    let res: Response;
+    try {
+      res = await this.fetchImpl(url, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      const timedOut =
+        controller.signal.aborted ||
+        (err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError"));
+      if (timedOut) {
+        this.onRequestOutcome?.({ ok: false, status: null, kind: "timeout" });
+        throw new ApiTimeoutError();
+      }
+      this.onRequestOutcome?.({ ok: false, status: null, kind: "network" });
+      throw new ApiNetworkError();
+    } finally {
+      clearTimeout(timer);
+    }
     const elapsed = Math.round(performance.now() - started);
     if (this.onLatencyMs && res.ok) {
       this.onLatencyMs(elapsed);
@@ -106,8 +148,14 @@ export class HydrotronicsApiClient {
 
     if (!res.ok) {
       const text = await res.text().catch(() => "");
+      if (text) {
+        console.error(`[hydrotronics] HTTP ${res.status} on ${method} ${path}`, text);
+      }
+      this.onRequestOutcome?.({ ok: false, status: res.status, kind: "http" });
       throw new ApiError(res.status, `HTTP ${res.status} on ${method} ${path}`, text);
     }
+
+    this.onRequestOutcome?.({ ok: true, status: res.status });
 
     if (res.status === 204) {
       return undefined as T;

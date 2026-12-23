@@ -16,9 +16,10 @@ import {
 } from "../utils/timers";
 import { HmsInput } from "../components/HmsInput";
 import { ExhaustIcon, FanIcon, LightsIcon, PumpIcon } from "../components/Icons";
-import { formatApiError } from "../utils/apiError";
 import { applyOptimisticActuatorOverride, replaceActuator } from "../utils/actuatorOverride";
 import { findActuatorByKind } from "../utils/actuators";
+import { FriendlyError, toFriendlyError } from "../utils/friendlyError";
+import { CommandErrorRow } from "../components/CommandErrorRow";
 
 const DEVICE_ORDER: {
   kind: DeviceKind;
@@ -45,7 +46,6 @@ export const TimersScreen: React.FC = () => {
   const {
     demoMode,
     api,
-    signalRState,
     serverClock,
     actuators,
     setActuators,
@@ -53,10 +53,11 @@ export const TimersScreen: React.FC = () => {
     setTimerRules,
     timerPreview,
     refreshTimers,
-    showToast,
+    controlsPaused,
+    setScreen,
   } = useApp();
 
-  const isDisconnected = !demoMode && signalRState === "Disconnected";
+  const isDisconnected = controlsPaused;
 
   const [selectedDevice, setSelectedDevice] = useState<DeviceKind>("pump");
   const deviceRules = useMemo(
@@ -77,6 +78,8 @@ export const TimersScreen: React.FC = () => {
   const [dirty, setDirty] = useState<boolean>(demoMode); // In demo mode, show mockup state
   const [saving, setSaving] = useState<boolean>(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [commandError, setCommandError] = useState<FriendlyError | null>(null);
+  const lastOverrideRef = React.useRef<{ mode: "Auto" | "Manual"; forceOn?: boolean; durationSec: number } | null>(null);
 
   useEffect(() => {
     if (selectedRule) {
@@ -153,8 +156,8 @@ export const TimersScreen: React.FC = () => {
       try {
         await api.setTimerRuleEnabled(rule.id, nextEnabled);
         await refreshTimers();
-      } catch {
-        setStatusMsg("Failed to toggle rule");
+      } catch (error) {
+        setStatusMsg(toFriendlyError(error).message);
       }
     }
   };
@@ -192,8 +195,8 @@ export const TimersScreen: React.FC = () => {
       setTimerRules((prev) => [...prev, created]);
       setSelectedRuleId(created.id);
       await refreshTimers();
-    } catch {
-      setStatusMsg("Failed to create rule");
+    } catch (error) {
+      setStatusMsg(toFriendlyError(error).message);
     }
   };
 
@@ -213,8 +216,8 @@ export const TimersScreen: React.FC = () => {
       setDraft(saved);
       setDirty(false);
       await refreshTimers();
-    } catch {
-      setStatusMsg("Save failed");
+    } catch (error) {
+      setStatusMsg(toFriendlyError(error).message);
     } finally {
       setSaving(false);
     }
@@ -231,10 +234,12 @@ export const TimersScreen: React.FC = () => {
     if (!selectedActuator || isDisconnected) return;
     const previous = selectedActuator;
     setStatusMsg(null);
+    lastOverrideRef.current = { mode, forceOn, durationSec };
     setActuators((prev) =>
       replaceActuator(prev, applyOptimisticActuatorOverride(selectedActuator, mode, forceOn, durationSec))
     );
     if (demoMode) {
+      setCommandError(null);
       return;
     }
     try {
@@ -249,11 +254,10 @@ export const TimersScreen: React.FC = () => {
           setActuators((prev) => replaceActuator(prev, updated));
         }
       }
+      setCommandError(null);
     } catch (error) {
       setActuators((prev) => replaceActuator(prev, previous));
-      const message = formatApiError(error);
-      setStatusMsg(message);
-      showToast(message);
+      setCommandError(toFriendlyError(error));
     }
   };
 
@@ -854,6 +858,17 @@ export const TimersScreen: React.FC = () => {
                 1 hour
               </button>
             </div>
+            {commandError && (
+              <CommandErrorRow
+                error={commandError}
+                onRetry={() => {
+                  const last = lastOverrideRef.current;
+                  if (last) void handleOverrideMode(last.mode, last.forceOn, last.durationSec);
+                }}
+                onDismiss={() => setCommandError(null)}
+                onOpenSettings={() => setScreen("settings")}
+              />
+            )}
           </div>
         </section>
 

@@ -1,10 +1,15 @@
 import React, { useMemo, useState } from "react";
 import { useApp } from "../context/AppContext";
 import { formatClock, formatShortDate } from "../utils/format";
+import { toFriendlyError } from "../utils/friendlyError";
+import { disabledControlTooltip } from "../utils/connectionStatus";
 
 export const AlarmsScreen: React.FC = () => {
-  const { demoMode, api, alerts, setAlerts, refreshAlerts } = useApp();
+  const { demoMode, api, alerts, setAlerts, refreshAlerts, controlsPaused, connectionStatus } = useApp();
   const [tab, setTab] = useState<"active" | "history">("active");
+  const [ackError, setAckError] = useState<string | null>(null);
+  const disabled = controlsPaused;
+  const tooltip = disabled ? disabledControlTooltip(connectionStatus) : undefined;
 
   const activeAlerts = useMemo(
     () => alerts.filter((a) => !a.acknowledgedAtUtc && !a.clearedAtUtc),
@@ -19,24 +24,36 @@ export const AlarmsScreen: React.FC = () => {
   const shown = tab === "active" ? activeAlerts : historyAlerts;
 
   const handleAck = async (id: string) => {
+    if (disabled) return;
     const nowIso = new Date().toISOString();
+    setAckError(null);
     setAlerts((prev) =>
       prev.map((a) => (a.id === id ? { ...a, acknowledgedAtUtc: nowIso } : a))
     );
     if (!demoMode) {
-      await api.acknowledgeAlert(id);
-      await refreshAlerts();
+      try {
+        await api.acknowledgeAlert(id);
+        await refreshAlerts();
+      } catch (error) {
+        setAckError(toFriendlyError(error).message);
+      }
     }
   };
 
   const handleAckAll = async () => {
+    if (disabled) return;
     const nowIso = new Date().toISOString();
+    setAckError(null);
     setAlerts((prev) =>
       prev.map((a) => (a.acknowledgedAtUtc ? a : { ...a, acknowledgedAtUtc: nowIso }))
     );
     if (!demoMode) {
-      await api.acknowledgeAllAlerts();
-      await refreshAlerts();
+      try {
+        await api.acknowledgeAllAlerts();
+        await refreshAlerts();
+      } catch (error) {
+        setAckError(toFriendlyError(error).message);
+      }
     }
   };
 
@@ -65,12 +82,21 @@ export const AlarmsScreen: React.FC = () => {
             type="button"
             className="elev"
             style={{ height: 40, padding: "0 16px", fontSize: 13 }}
+            disabled={disabled}
+            title={tooltip}
+            aria-describedby={disabled ? "connection-banner" : undefined}
             onClick={() => void handleAckAll()}
           >
             Acknowledge all
           </button>
         )}
       </div>
+
+      {ackError && (
+        <div className="danger" role="alert" style={{ fontSize: 13, fontWeight: 600 }}>
+          {ackError}
+        </div>
+      )}
 
       <section className="card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
         {shown.length === 0 ? (
@@ -123,6 +149,9 @@ export const AlarmsScreen: React.FC = () => {
                     type="button"
                     className="primary"
                     style={{ height: 36, padding: "0 16px", fontSize: 13, flex: "none" }}
+                    disabled={disabled}
+                    title={tooltip}
+                    aria-describedby={disabled ? "connection-banner" : undefined}
                     onClick={() => void handleAck(a.id)}
                   >
                     Acknowledge

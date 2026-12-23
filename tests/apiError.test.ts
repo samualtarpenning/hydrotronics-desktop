@@ -3,7 +3,7 @@ import { ApiError } from "../src/services/apiClient";
 import { formatApiError, parseProblemDetails } from "../src/utils/apiError";
 
 describe("formatApiError", () => {
-  it("surfaces ProblemDetails title and detail from an actuator command failure", () => {
+  it("never surfaces ProblemDetails title, detail, or raw bodies", () => {
     const error = new ApiError(
       500,
       "HTTP 500 on POST /api/actuators/pump/override",
@@ -15,41 +15,29 @@ describe("formatApiError", () => {
       })
     );
 
-    expect(formatApiError(error)).toBe("Controller did not acknowledge the override.");
+    expect(formatApiError(error)).toBe("Couldn't reach the controller. Try again.");
+    expect(formatApiError(error)).not.toMatch(/acknowledge|Relay command/i);
   });
 
-  it("shows ProblemDetails detail for a 502 relay command failure", () => {
+  it("maps a 502 body to the unreachable copy and keeps HTML out of the UI string", () => {
     const error = new ApiError(
       502,
       "HTTP 502 on POST /api/actuators/pump/override",
-      JSON.stringify({
-        title: "Bad Gateway",
-        status: 502,
-        detail: "Relay controller did not acknowledge the command.",
-      })
+      "<html>Bad Gateway Cloudflare</html>"
     );
-    expect(formatApiError(error)).toBe("Relay controller did not acknowledge the command.");
+    expect(formatApiError(error)).toBe("Couldn't reach the controller. Try again.");
+    expect(formatApiError(error)).not.toMatch(/html|cloudflare|gateway/i);
   });
 
-  it("uses ProblemDetails title or detail when only one is present", () => {
-    expect(
-      formatApiError(
-        new ApiError(409, "HTTP 409", JSON.stringify({ title: "Override already active" }))
-      )
-    ).toBe("Override already active");
-
-    expect(
-      formatApiError(
-        new ApiError(503, "HTTP 503", JSON.stringify({ detail: "TimersService is unavailable" }))
-      )
-    ).toBe("TimersService is unavailable");
-  });
-
-  it("falls back to HTTP status when the body is missing or not ProblemDetails", () => {
-    expect(formatApiError(new ApiError(500, "HTTP 500 on POST /override"))).toBe("HTTP 500");
-    expect(formatApiError(new ApiError(502, "HTTP 502", "upstream boom"))).toBe("HTTP 502");
+  it("falls back to friendly copy from status when the body is missing or not ProblemDetails", () => {
+    expect(formatApiError(new ApiError(500, "HTTP 500 on POST /override"))).toBe(
+      "Couldn't reach the controller. Try again."
+    );
+    expect(formatApiError(new ApiError(502, "HTTP 502", "upstream boom"))).toBe(
+      "Couldn't reach the controller. Try again."
+    );
     expect(formatApiError(new ApiError(404, "HTTP 404", JSON.stringify({ error: "nope" })))).toBe(
-      "HTTP 404"
+      "The controller didn't accept that command."
     );
   });
 

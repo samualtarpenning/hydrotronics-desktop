@@ -1,17 +1,58 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useApp } from "../context/AppContext";
 import { ActuatorDto } from "../types/api";
 import { ExhaustIcon, FanIcon, LightsIcon, PumpIcon } from "../components/Icons";
-import { formatApiError } from "../utils/apiError";
 import { applyOptimisticActuatorOverride, replaceActuator } from "../utils/actuatorOverride";
 import { isLightsKind, sortActuatorsByRelayIndex } from "../utils/actuators";
+import { FriendlyError, toFriendlyError } from "../utils/friendlyError";
+import { CommandErrorRow } from "../components/CommandErrorRow";
+import { disabledControlTooltip } from "../utils/connectionStatus";
+import { DEMO_NOW_CONTROLS } from "../utils/demoData";
+
+interface CardCommandError {
+  actuatorId: string;
+  error: FriendlyError;
+  retry: () => void;
+}
 
 export const ControlsScreen: React.FC = () => {
-  const { demoMode, api, signalRState, actuators, setActuators, setScreen, showToast } = useApp();
-  const disabled = !demoMode && signalRState === "Disconnected";
-  const [commandError, setCommandError] = useState<{ actuatorId: string; message: string } | null>(
-    null
-  );
+  const {
+    demoMode,
+    api,
+    actuators,
+    setActuators,
+    setScreen,
+    controlsPaused,
+    connectionStatus,
+    demoConnection,
+    demoDetailsOpen,
+  } = useApp();
+  const disabled = controlsPaused;
+  const tooltip = disabled ? disabledControlTooltip(connectionStatus) : undefined;
+  const describedBy = disabled ? "connection-banner" : undefined;
+
+  const [commandError, setCommandError] = useState<CardCommandError | null>(() => {
+    if (demoMode && demoConnection === "unreachable") {
+      return {
+        actuatorId: "act-lights",
+        error: {
+          kind: "unreachable",
+          message: "Couldn't reach the controller. Try again.",
+          code: "HTTP 502",
+          at: DEMO_NOW_CONTROLS,
+          canRetry: true,
+        },
+        retry: () => undefined,
+      };
+    }
+    return null;
+  });
+
+  useEffect(() => {
+    if (!commandError) return;
+    const id = window.setTimeout(() => setCommandError(null), 30_000);
+    return () => window.clearTimeout(id);
+  }, [commandError]);
 
   const iconFor = (kind: string) => {
     if (isLightsKind(kind)) return LightsIcon;
@@ -25,10 +66,10 @@ export const ControlsScreen: React.FC = () => {
   const applyOverride = async (act: ActuatorDto, mode: "Auto" | "Manual", on?: boolean, secs = 1800) => {
     if (disabled) return;
     const previous = act;
-    setCommandError(null);
     setActuators((prev) => replaceActuator(prev, applyOptimisticActuatorOverride(act, mode, on, secs)));
 
     if (demoMode) {
+      setCommandError((prev) => (prev?.actuatorId === act.id ? null : prev));
       return;
     }
 
@@ -44,21 +85,34 @@ export const ControlsScreen: React.FC = () => {
           setActuators((prev) => replaceActuator(prev, updated));
         }
       }
+      setCommandError((prev) => (prev?.actuatorId === act.id ? null : prev));
     } catch (error) {
       setActuators((prev) => replaceActuator(prev, previous));
-      const message = formatApiError(error);
-      setCommandError({ actuatorId: act.id, message });
-      showToast(message);
+      setCommandError({
+        actuatorId: act.id,
+        error: toFriendlyError(error),
+        retry: () => {
+          void applyOverride(act, mode, on, secs);
+        },
+      });
     }
   };
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 16 }}>
+    <div
+      className={disabled ? "controls-grid paused" : "controls-grid"}
+      style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 16, alignItems: "stretch" }}
+    >
       {relayCards.map((act) => {
         const Icon = iconFor(act.kind);
         const isManual = act.mode?.toLowerCase() === "manual";
+        const cardError = commandError?.actuatorId === act.id ? commandError : null;
         return (
-          <section key={act.id} className="card" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 14 }}>
+          <section
+            key={act.id}
+            className={`card${cardError ? " card-command-failed" : ""}`}
+            style={{ padding: 20, display: "flex", flexDirection: "column", gap: 14 }}
+          >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <Icon size={20} color={act.on ? "#2F9BFF" : "#9BA6B5"} />
@@ -87,12 +141,6 @@ export const ControlsScreen: React.FC = () => {
               </div>
             )}
 
-            {commandError?.actuatorId === act.id && (
-              <div className="ctrl-command-error" role="alert">
-                {commandError.message}
-              </div>
-            )}
-
             <div className="well" style={{ padding: 12, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <span className="sec" style={{ fontSize: 13 }}>
                 {act.reason || "Following granular timer rules"}
@@ -111,6 +159,8 @@ export const ControlsScreen: React.FC = () => {
               <button
                 type="button"
                 disabled={disabled}
+                title={tooltip}
+                aria-describedby={describedBy}
                 className={`seg-btn ${!isManual ? "sel" : ""}`}
                 onClick={() => void applyOverride(act, "Auto")}
               >
@@ -119,6 +169,8 @@ export const ControlsScreen: React.FC = () => {
               <button
                 type="button"
                 disabled={disabled}
+                title={tooltip}
+                aria-describedby={describedBy}
                 className={`seg-btn ${isManual ? "sel-amber" : ""}`}
                 onClick={() => void applyOverride(act, "Manual", !act.on, 1800)}
               >
@@ -131,6 +183,8 @@ export const ControlsScreen: React.FC = () => {
                 type="button"
                 className="elev"
                 disabled={disabled}
+                title={tooltip}
+                aria-describedby={describedBy}
                 style={{ height: 38, fontSize: 13 }}
                 onClick={() => void applyOverride(act, "Manual", true, 1800)}
               >
@@ -140,6 +194,8 @@ export const ControlsScreen: React.FC = () => {
                 type="button"
                 className="elev"
                 disabled={disabled}
+                title={tooltip}
+                aria-describedby={describedBy}
                 style={{ height: 38, fontSize: 13 }}
                 onClick={() => void applyOverride(act, "Manual", false, 1800)}
               >
@@ -149,6 +205,8 @@ export const ControlsScreen: React.FC = () => {
                 type="button"
                 className="elev"
                 disabled={disabled}
+                title={tooltip}
+                aria-describedby={describedBy}
                 style={{ height: 38, fontSize: 13 }}
                 onClick={() => void applyOverride(act, "Manual", act.on, 1800)}
               >
@@ -158,12 +216,24 @@ export const ControlsScreen: React.FC = () => {
                 type="button"
                 className="elev"
                 disabled={disabled}
+                title={tooltip}
+                aria-describedby={describedBy}
                 style={{ height: 38, fontSize: 13 }}
                 onClick={() => void applyOverride(act, "Manual", act.on, 3600)}
               >
                 1 hour
               </button>
             </div>
+
+            {cardError && (
+              <CommandErrorRow
+                error={cardError.error}
+                defaultExpanded={demoMode && demoDetailsOpen}
+                onRetry={cardError.retry}
+                onDismiss={() => setCommandError(null)}
+                onOpenSettings={() => setScreen("settings")}
+              />
+            )}
           </section>
         );
       })}

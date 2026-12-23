@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { AppProvider, useApp } from "./context/AppContext";
 import { Sidebar } from "./components/Sidebar";
 import { Header } from "./components/Header";
@@ -10,6 +10,8 @@ import { VideoScreen } from "./screens/VideoScreen";
 import { AlarmsScreen } from "./screens/AlarmsScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
 import { SystemScreen } from "./screens/SystemScreen";
+import { ConnectionBanner } from "./components/ConnectionBanner";
+import { ConnectionAnnouncer } from "./components/ConnectionAnnouncer";
 
 const ActiveScreen: React.FC = () => {
   const { screen, configReady, demoMode } = useApp();
@@ -49,19 +51,38 @@ const AppToast: React.FC = () => {
   );
 };
 
+const AppShell: React.FC = () => {
+  const [, setDetailsTick] = useState(0);
+  return (
+    <div className="app-shell">
+      <Sidebar />
+      <div className="main-col">
+        <Header />
+        <ConnectionBanner
+          onOpenDetails={() => {
+            const pill = document.querySelector<HTMLButtonElement>(".conn-pill");
+            pill?.click();
+            window.setTimeout(() => {
+              const details = document.querySelector<HTMLButtonElement>(".conn-details-toggle");
+              details?.click();
+              setDetailsTick((n) => n + 1);
+            }, 0);
+          }}
+        />
+        <main className="main-content">
+          <ActiveScreen />
+        </main>
+      </div>
+      <AppToast />
+      <ConnectionAnnouncer />
+    </div>
+  );
+};
+
 export const App: React.FC = () => {
   return (
     <AppProvider>
-      <div className="app-shell">
-        <Sidebar />
-        <div className="main-col">
-          <Header />
-          <main className="main-content">
-            <ActiveScreen />
-          </main>
-        </div>
-        <AppToast />
-      </div>
+      <AppShell />
     </AppProvider>
   );
 };

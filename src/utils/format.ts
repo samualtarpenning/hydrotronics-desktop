@@ -37,6 +37,20 @@ export function formatClock(date: Date, includeSeconds = false): string {
   });
 }
 
+/** Relative age such as "4 min ago" for connection meta. */
+export function formatRelativeAge(from: Date, now: Date): string {
+  const deltaMs = Math.max(0, now.getTime() - from.getTime());
+  const minutes = Math.round(deltaMs / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes === 1) return "1 min ago";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours === 1) return "1 hour ago";
+  if (hours < 24) return `${hours} hours ago`;
+  const days = Math.round(hours / 24);
+  return days === 1 ? "1 day ago" : `${days} days ago`;
+}
+
 /**
  * Formats bytes into human-readable KB / MB.
  */

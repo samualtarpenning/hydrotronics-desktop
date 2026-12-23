@@ -16,6 +16,8 @@ import {
 
 export const DEMO_NOW_TIMERS = new Date("2026-12-22T12:28:00-06:00");
 export const DEMO_NOW_VIDEO = new Date("2026-12-22T18:42:18-06:00");
+export const DEMO_NOW_CONTROLS = new Date("2026-12-22T18:56:00-06:00");
+export const DEMO_LAST_CONNECTED = new Date("2026-12-22T18:52:00-06:00");
 
 export const DEMO_SYSTEM_STATUS: SystemStatusDto = {
   version: "1.0.0+e24cf2bf",
