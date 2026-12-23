@@ -1,6 +1,16 @@
 import { ApiError, ApiNetworkError, ApiTimeoutError } from "../services/apiClient";
 
-export type ErrorKind = "unreachable" | "auth" | "conflict" | "validation" | "offline" | "unknown";
+export type ErrorKind =
+  | "unreachable"
+  | "auth"
+  | "conflict"
+  | "validation"
+  | "offline"
+  | "unknown"
+  | "confirm_timeout"
+  | "confirm_opposite"
+  | "confirm_connection_lost"
+  | "relay_offline";
 
 export interface FriendlyError {
   kind: ErrorKind;
@@ -26,6 +36,10 @@ const MESSAGES: Record<ErrorKind, string> = {
   validation: "The controller didn't accept that command.",
   offline: "No connection. The command wasn't sent.",
   unknown: "Something went wrong. Try again.",
+  confirm_timeout: "The relay didn't confirm the change. Try again.",
+  confirm_opposite: "The relay turned the other way. Try again.",
+  confirm_connection_lost: "Connection lost before the relay confirmed. Check the relay state, then try again.",
+  relay_offline: "The relay node is offline. The change wasn't applied.",
 };
 
 function isOfflineNavigator(): boolean {
@@ -100,6 +114,57 @@ export function toFriendlyError(err: unknown, at = new Date()): FriendlyError {
     at,
     canRetry: kind !== "auth" && kind !== "validation",
   };
+}
+
+export function confirmTimeoutError(at = new Date()): FriendlyError {
+  return {
+    kind: "confirm_timeout",
+    message: MESSAGES.confirm_timeout,
+    code: "No confirmation after 8 s",
+    at,
+    canRetry: true,
+  };
+}
+
+export function confirmOppositeError(name: string, reportedOn: boolean, at = new Date()): FriendlyError {
+  const reported = reportedOn ? "on" : "off";
+  const expected = reportedOn ? "off" : "on";
+  return {
+    kind: "confirm_opposite",
+    message: `${name} turned ${reported} instead of ${expected}. Try again.`,
+    code: `Relay reported ${reportedOn ? "ON" : "OFF"}`,
+    at,
+    canRetry: true,
+  };
+}
+
+export function confirmConnectionLostError(at = new Date()): FriendlyError {
+  return {
+    kind: "confirm_connection_lost",
+    message: MESSAGES.confirm_connection_lost,
+    code: "No confirmation · connection lost",
+    at,
+    canRetry: true,
+  };
+}
+
+export function relayOfflineError(at = new Date()): FriendlyError {
+  return {
+    kind: "relay_offline",
+    message: MESSAGES.relay_offline,
+    code: "Relay node offline",
+    at,
+    canRetry: true,
+  };
+}
+
+export function isStackedCommandError(kind: ErrorKind): boolean {
+  return (
+    kind === "confirm_timeout" ||
+    kind === "confirm_opposite" ||
+    kind === "confirm_connection_lost" ||
+    kind === "relay_offline"
+  );
 }
 
 export function friendlyErrorReasonWord(code: string): string {
