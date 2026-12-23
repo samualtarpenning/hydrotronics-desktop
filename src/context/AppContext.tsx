@@ -37,7 +37,10 @@ import {
   DEMO_SYSTEM_TIME,
   DEMO_TIMER_PREVIEW,
   DEMO_TIMER_RULES,
+  demoTimersForShot,
+  TimersShot,
 } from "../utils/demoData";
+import { buildPreviewFromRules } from "../utils/timerPreview";
 import { toIsoDate } from "../utils/format";
 import { applyDashboardMetrics, mergeReadings } from "../utils/readingsNormalize";
 import { sortActuatorsByRelayIndex } from "../utils/actuators";
@@ -115,6 +118,8 @@ export interface AppContextValue {
   demoConnection: DemoConnectionMode;
   demoPopoverOpen: boolean;
   demoDetailsOpen: boolean;
+  timersShot: TimersShot | null;
+  timersEpoch: number;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -148,6 +153,7 @@ function parseInitialParams(): {
   conn: DemoConnectionMode;
   popover: boolean;
   details: boolean;
+  timersShot: TimersShot | null;
 } {
   const params = new URLSearchParams(window.location.search);
   const demo = params.get("demo") === "1";
@@ -173,6 +179,13 @@ function parseInitialParams(): {
     rawConn === "connecting"
       ? rawConn
       : "connected";
+  const rawShot = params.get("shot");
+  const timersShot: TimersShot | null =
+    rawShot === "empty" || rawShot === "preview" || rawShot === "editor" || rawShot === "week"
+      ? rawShot
+      : demo && screen === "timers"
+        ? "empty"
+        : null;
   return {
     demo,
     screen,
@@ -180,6 +193,7 @@ function parseInitialParams(): {
     conn,
     popover: params.get("popover") === "1",
     details: params.get("details") === "1",
+    timersShot,
   };
 }
 
@@ -194,6 +208,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const init = useMemo(parseInitialParams, []);
   const demoMode = init.demo;
   const demoShot = demoMode && init.screen === "controls";
+  const demoTimers = demoMode && init.screen === "timers" ? demoTimersForShot(init.timersShot) : null;
 
   const [screen, setScreen] = useState<ScreenId>(init.screen);
   const [videoSubTab, setVideoSubTab] = useState<"live" | "timelapse">(init.videoSubTab);
@@ -270,14 +285,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [dashboardMetrics, setDashboardMetrics] = useState<DashboardMetricDto[]>([]);
   const [actuators, setActuators] = useState<ActuatorDto[]>(
-    demoMode ? DEMO_ACTUATORS : []
+    demoMode ? (demoTimers?.actuators ?? DEMO_ACTUATORS) : []
   );
   const [timerRules, setTimerRules] = useState<TimerRuleDto[]>(
-    demoMode ? DEMO_TIMER_RULES : []
+    demoMode ? (demoTimers?.rules ?? DEMO_TIMER_RULES) : []
   );
-  const [timerPreview, setTimerPreview] = useState<TimerPreviewResponse | null>(
-    demoMode ? DEMO_TIMER_PREVIEW : null
-  );
+  const [timerPreview, setTimerPreview] = useState<TimerPreviewResponse | null>(() => {
+    if (!demoMode) return null;
+    if (demoTimers) {
+      return buildPreviewFromRules(demoTimers.rules, "2026-12-22");
+    }
+    return DEMO_TIMER_PREVIEW;
+  });
+  const [timersEpoch, setTimersEpoch] = useState(0);
   const [cameraConfig, setCameraConfig] = useState<CameraConfigDto | null>(
     demoMode ? DEMO_CAMERA_CONFIG : null
   );
@@ -468,6 +488,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ]);
       setTimerRules(rules);
       setTimerPreview(preview);
+      setTimersEpoch((n) => n + 1);
     } catch {
       // Handled via connection state
     }
@@ -639,7 +660,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       },
       onTimersUpdated: () => {
-        if (!cancelled) void refreshTimers();
+        if (!cancelled) {
+          setTimersEpoch((n) => n + 1);
+          void refreshTimers();
+        }
       },
       onReconnected: () => {
         if (!cancelled) void hydrate();
@@ -794,6 +818,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     demoConnection: init.conn,
     demoPopoverOpen: init.popover,
     demoDetailsOpen: init.details,
+    timersShot: init.timersShot,
+    timersEpoch,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

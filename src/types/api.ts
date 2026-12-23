@@ -12,7 +12,19 @@ export type SignalRState = "Connected" | "Connecting" | "Reconnecting" | "Discon
 
 export type DeviceKind = "lights" | "pump" | "fan" | "exhaust";
 
-export type DayCode = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+/** Full English day names. The live v4.5.2 server rejects abbreviations such as "mon". */
+export type DayCode =
+  | "Monday"
+  | "Tuesday"
+  | "Wednesday"
+  | "Thursday"
+  | "Friday"
+  | "Saturday"
+  | "Sunday";
+
+export type GrowthStage = "propagation" | "vegetative" | "fruiting";
+export type GardenSystem = "nft" | "ebb" | "drip";
+export type TimerReplaceScope = "none" | "all" | "devices" | "devicesAndDays";
 
 export interface DesktopConfig {
   apiBaseUrl: string;
@@ -158,16 +170,18 @@ export interface ActuatorDto {
 
 export interface TimerRuleDto {
   id: string;
-  actuatorId: string;
+  /** Present on responses; omitted on writes so the server fills it from deviceKind. */
+  actuatorId?: string;
   deviceKind: DeviceKind;
   name: string;
   enabled: boolean;
-  priority: number;
+  /** Server field kept for read compatibility. Not shown or sent by the desktop. */
+  priority?: number;
   mode: "Window" | "Interval";
   daysOfWeek: DayCode[] | null;
   startTime: string | null;
   endTime: string | null;
-  desiredOn: boolean;
+  desiredOn: boolean | null;
   onSeconds: number | null;
   offSeconds: number | null;
   windowStart: string | null;
@@ -175,11 +189,41 @@ export interface TimerRuleDto {
   followPhotoperiod: boolean;
 }
 
+/** Body for POST/PUT /api/v2/timers/rules. actuatorId and priority are omitted. */
+export interface TimerRuleWrite {
+  deviceKind: DeviceKind;
+  name: string;
+  enabled: boolean;
+  mode: "Window" | "Interval";
+  daysOfWeek: DayCode[] | null;
+  startTime?: string | null;
+  endTime?: string | null;
+  desiredOn?: boolean | null;
+  onSeconds?: number | null;
+  offSeconds?: number | null;
+  windowStart?: string | null;
+  windowEnd?: string | null;
+  followPhotoperiod?: boolean;
+  id?: string;
+}
+
+export interface TimerPreviewInterval {
+  startTime: string;
+  endTime: string;
+  ruleId?: string;
+  ruleName?: string;
+  mode?: "Window" | "Interval" | string;
+  desiredOn?: boolean;
+}
+
 export interface TimerPreviewSegment {
   startSecond: number;
   endSecond: number;
+  on?: boolean;
+  source?: "rule" | "override" | "default" | string;
   mode: "Window" | "Interval" | "OverrideOn" | "OverrideOff";
   ruleId?: string;
+  ruleName?: string;
   label?: string;
   onSeconds?: number;
   offSeconds?: number;
@@ -188,6 +232,9 @@ export interface TimerPreviewSegment {
 export interface TimerDevicePreview {
   deviceKind: DeviceKind;
   actuatorId?: string;
+  /** Live v4.5.2 preview shape. */
+  intervals?: TimerPreviewInterval[];
+  /** Upcoming backend preview shape (PR #16). */
   segments: TimerPreviewSegment[];
   nextChangeAtUtc?: string | null;
   nextChangeLabel?: string | null;
@@ -195,7 +242,21 @@ export interface TimerDevicePreview {
 
 export interface TimerPreviewResponse {
   date: string;
+  timeZone?: string;
   devices: TimerDevicePreview[];
+}
+
+export interface TimerBatchRequest {
+  rules: TimerRuleWrite[];
+  replaceExisting: TimerReplaceScope;
+  dryRun: boolean;
+}
+
+export interface TimerBatchResponse {
+  created: TimerRuleDto[];
+  updated: TimerRuleDto[];
+  deleted: string[];
+  dryRun: boolean;
 }
 
 export interface CameraConfigDto {

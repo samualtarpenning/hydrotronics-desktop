@@ -12,9 +12,14 @@ import {
   SettingsMap,
   SystemStatusDto,
   SystemTimeDto,
+  TimerBatchRequest,
+  TimerBatchResponse,
   TimerPreviewResponse,
   TimerRuleDto,
+  TimerRuleWrite,
 } from "../types/api";
+import { normalizeTimerPreview } from "../utils/timerPreview";
+import { normalizeTimerRule, normalizeTimerRules, toTimerRuleWrite } from "../utils/timerWrite";
 import {
   backendMetricName,
   normalizeActuator,
@@ -289,27 +294,29 @@ export class HydrotronicsApiClient {
     if (params?.deviceKind) qs.set("deviceKind", params.deviceKind);
     if (params?.actuatorId) qs.set("actuatorId", params.actuatorId);
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
-    return this.request<TimerRuleDto[]>("GET", `/api/v2/timers/rules${suffix}`);
+    return this.request<unknown>("GET", `/api/v2/timers/rules${suffix}`).then(normalizeTimerRules);
   }
 
-  createTimerRule(rule: Omit<TimerRuleDto, "id">): Promise<TimerRuleDto> {
-    return this.request<TimerRuleDto>("POST", "/api/v2/timers/rules", rule);
+  createTimerRule(rule: TimerRuleWrite | Omit<TimerRuleDto, "id"> | TimerRuleDto): Promise<TimerRuleDto> {
+    return this.request<unknown>("POST", "/api/v2/timers/rules", toTimerRuleWrite(rule as TimerRuleDto)).then(
+      (body) => normalizeTimerRule(body) ?? (body as TimerRuleDto)
+    );
   }
 
-  updateTimerRule(id: string, rule: TimerRuleDto): Promise<TimerRuleDto> {
-    return this.request<TimerRuleDto>(
+  updateTimerRule(id: string, rule: TimerRuleWrite | TimerRuleDto): Promise<TimerRuleDto> {
+    return this.request<unknown>(
       "PUT",
       `/api/v2/timers/rules/${encodeURIComponent(id)}`,
-      rule
-    );
+      toTimerRuleWrite(rule as TimerRuleDto)
+    ).then((body) => normalizeTimerRule(body) ?? (body as TimerRuleDto));
   }
 
   setTimerRuleEnabled(id: string, enabled: boolean): Promise<TimerRuleDto> {
-    return this.request<TimerRuleDto>(
+    return this.request<unknown>(
       "PATCH",
       `/api/v2/timers/rules/${encodeURIComponent(id)}/enabled`,
       { enabled }
-    );
+    ).then((body) => normalizeTimerRule(body) ?? (body as TimerRuleDto));
   }
 
   deleteTimerRule(id: string): Promise<void> {
@@ -322,10 +329,33 @@ export class HydrotronicsApiClient {
   getTimerPreview(date: string, deviceKind?: DeviceKind): Promise<TimerPreviewResponse> {
     const qs = new URLSearchParams({ date });
     if (deviceKind) qs.set("deviceKind", deviceKind);
-    return this.request<TimerPreviewResponse>(
-      "GET",
-      `/api/v2/timers/preview?${qs.toString()}`
+    return this.request<unknown>("GET", `/api/v2/timers/preview?${qs.toString()}`).then((payload) =>
+      normalizeTimerPreview(payload)
     );
+  }
+
+  batchTimerRules(request: TimerBatchRequest): Promise<TimerBatchResponse> {
+    const body = {
+      rules: request.rules.map((rule) => toTimerRuleWrite(rule)),
+      replaceExisting: request.replaceExisting,
+      dryRun: request.dryRun,
+    };
+    return this.request<unknown>("POST", "/api/v2/timers/rules/batch", body).then((payload) => {
+      const record = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+      const created = Array.isArray(record.created) ? normalizeTimerRules(record.created) : [];
+      const updated = Array.isArray(record.updated) ? normalizeTimerRules(record.updated) : [];
+      const deleted = Array.isArray(record.deleted)
+        ? record.deleted.filter((id): id is string => typeof id === "string")
+        : Array.isArray(record.deletedIds)
+          ? record.deletedIds.filter((id): id is string => typeof id === "string")
+          : [];
+      return {
+        created,
+        updated,
+        deleted,
+        dryRun: record.dryRun === true || request.dryRun,
+      };
+    });
   }
 
   // --- Settings v2 routes (/api/v2/settings/*) ---
