@@ -5,6 +5,7 @@ import {
   confirmOppositeError,
   confirmTimeoutError,
   relayOfflineError,
+  TIMER_OVERLAP_MESSAGE,
   toFriendlyError,
 } from "../src/utils/friendlyError";
 
@@ -60,6 +61,48 @@ describe("toFriendlyError", () => {
     );
     expect(toFriendlyError("boom").kind).toBe("unknown");
     expect(toFriendlyError("boom").message).toBe("Something went wrong. Try again.");
+  });
+
+  it("maps timer overlap 409s to friendly copy and never shows ProblemDetails text", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const overlap = new ApiError(
+      409,
+      "HTTP 409 on POST /api/v2/timers/rules",
+      JSON.stringify({
+        type: "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+        title: "Conflict",
+        status: 409,
+        detail: "Rule 'Pump overlap' overlaps 1 existing rule(s) on pump: Pump day pulses (e55a6ba1-...).",
+        traceId: "00-abc",
+        conflictingRuleIds: ["e55a6ba1-4a25-4d9e-a667-fbadb7f43f22"],
+      })
+    );
+    const friendly = toFriendlyError(overlap, new Date("2026-12-22T19:35:00-06:00"), { timer: true });
+    expect(friendly.kind).toBe("conflict");
+    expect(friendly.message).toBe(TIMER_OVERLAP_MESSAGE);
+    expect(friendly.message).toBe(
+      "This timer overlaps another rule for the same device. Adjust the times or turn the other rule off."
+    );
+    expect(friendly.conflictingRuleIds).toEqual(["e55a6ba1-4a25-4d9e-a667-fbadb7f43f22"]);
+    expect(friendly.message).not.toMatch(/Pump overlap|e55a6ba1|overlaps 1 existing/i);
+    expect(JSON.stringify(friendly)).not.toContain("traceId");
+
+    const liveWithoutIds = toFriendlyError(
+      new ApiError(
+        409,
+        "HTTP 409 on POST /api/v2/timers/rules",
+        JSON.stringify({
+          title: "Conflict",
+          status: 409,
+          detail: "Rule 'Lights overlap' overlaps 1 existing rule(s) on lights: Daylight (4d26cb5c-...).",
+        })
+      ),
+      new Date(),
+      { timer: true }
+    );
+    expect(liveWithoutIds.message).toBe(TIMER_OVERLAP_MESSAGE);
+    expect(liveWithoutIds.conflictingRuleIds).toBeUndefined();
+    spy.mockRestore();
   });
 
   it("never returns Error.message or response body text", () => {

@@ -51,7 +51,8 @@ import {
   HttpFailureKind,
   shouldShowConnectionBanner,
 } from "../utils/connectionStatus";
-import { FriendlyError } from "../utils/friendlyError";
+import { FriendlyError, toFriendlyError } from "../utils/friendlyError";
+import { normalizeTimerPreview, normalizeTimerRules } from "../utils/timers";
 import {
   RELAY_FLASH_MS,
   RELAY_OPPOSITE_HOLD_MS,
@@ -112,6 +113,8 @@ export interface AppContextValue {
   setTimerRules: React.Dispatch<React.SetStateAction<TimerRuleDto[]>>;
   timerPreview: TimerPreviewResponse | null;
   setTimerPreview: React.Dispatch<React.SetStateAction<TimerPreviewResponse | null>>;
+  timerLoadError: FriendlyError | null;
+  clearTimerLoadError: () => void;
   cameraConfig: CameraConfigDto | null;
   stills: CameraStillDto[];
   setStills: React.Dispatch<React.SetStateAction<CameraStillDto[]>>;
@@ -381,11 +384,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   relayCommandsRef.current = relayCommands;
   actuatorsRef.current = actuators;
   const [timerRules, setTimerRules] = useState<TimerRuleDto[]>(
-    demoMode ? DEMO_TIMER_RULES : []
+    demoMode ? normalizeTimerRules(DEMO_TIMER_RULES) : []
   );
   const [timerPreview, setTimerPreview] = useState<TimerPreviewResponse | null>(
-    demoMode ? DEMO_TIMER_PREVIEW : null
+    demoMode ? normalizeTimerPreview(DEMO_TIMER_PREVIEW) : null
   );
+  const [timerLoadError, setTimerLoadError] = useState<FriendlyError | null>(null);
   const [cameraConfig, setCameraConfig] = useState<CameraConfigDto | null>(
     demoMode ? DEMO_CAMERA_CONFIG : null
   );
@@ -751,8 +755,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ]);
       setTimerRules(rules);
       setTimerPreview(preview);
-    } catch {
-      // Handled via connection state
+      setTimerLoadError(null);
+    } catch (error) {
+      setTimerLoadError(toFriendlyError(error, new Date(), { timer: true }));
+      throw error;
     }
   };
 
@@ -865,8 +871,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           for (const actuator of list) observeRelayActuator(actuator);
         }
         if (alertsRes.status === "fulfilled") setAlerts(alertsRes.value);
-        if (rulesRes.status === "fulfilled") setTimerRules(rulesRes.value);
-        if (previewRes.status === "fulfilled") setTimerPreview(previewRes.value);
+        if (rulesRes.status === "fulfilled") {
+          setTimerRules(rulesRes.value);
+        } else {
+          setTimerLoadError(toFriendlyError(rulesRes.reason, new Date(), { timer: true }));
+        }
+        if (previewRes.status === "fulfilled") {
+          setTimerPreview(previewRes.value);
+        } else if (rulesRes.status === "fulfilled") {
+          setTimerLoadError(toFriendlyError(previewRes.reason, new Date(), { timer: true }));
+        }
+        if (rulesRes.status === "fulfilled" && previewRes.status === "fulfilled") {
+          setTimerLoadError(null);
+        }
         if (camCfgRes.status === "fulfilled") setCameraConfig(camCfgRes.value);
         if (stillsRes.status === "fulfilled") setStills(stillsRes.value);
         if (settingsRes.status === "fulfilled") setSettings(settingsRes.value);
@@ -1081,6 +1098,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTimerRules,
     timerPreview,
     setTimerPreview,
+    timerLoadError,
+    clearTimerLoadError: () => setTimerLoadError(null),
     cameraConfig,
     stills,
     setStills,

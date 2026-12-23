@@ -158,7 +158,7 @@ export interface ActuatorDto {
 
 export interface TimerRuleDto {
   id: string;
-  actuatorId: string;
+  actuatorId: string | null;
   deviceKind: DeviceKind;
   name: string;
   enabled: boolean;
@@ -167,7 +167,7 @@ export interface TimerRuleDto {
   daysOfWeek: DayCode[] | null;
   startTime: string | null;
   endTime: string | null;
-  desiredOn: boolean;
+  desiredOn: boolean | null;
   onSeconds: number | null;
   offSeconds: number | null;
   windowStart: string | null;
@@ -175,11 +175,32 @@ export interface TimerRuleDto {
   followPhotoperiod: boolean;
 }
 
+/** POST/PUT body for v2 timer rules. Live v4.5.2 keys devices by deviceKind. */
+export interface TimerRuleWriteRequest {
+  deviceKind: DeviceKind;
+  name: string;
+  enabled: boolean;
+  priority: number;
+  mode: "Window" | "Interval";
+  daysOfWeek?: string[] | null;
+  startTime?: string | null;
+  endTime?: string | null;
+  desiredOn?: boolean | null;
+  onSeconds?: number | null;
+  offSeconds?: number | null;
+  windowStart?: string | null;
+  windowEnd?: string | null;
+  followPhotoperiod?: boolean;
+}
+
 export interface TimerPreviewSegment {
   startSecond: number;
   endSecond: number;
+  on: boolean;
   mode: "Window" | "Interval" | "OverrideOn" | "OverrideOff";
+  source?: string;
   ruleId?: string;
+  ruleName?: string;
   label?: string;
   onSeconds?: number;
   offSeconds?: number;
@@ -195,6 +216,7 @@ export interface TimerDevicePreview {
 
 export interface TimerPreviewResponse {
   date: string;
+  timeZone?: string;
   devices: TimerDevicePreview[];
 }
 

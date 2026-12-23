@@ -10,14 +10,16 @@ import {
   formatDaysSummary,
   formatHmsString,
   getRuleActiveSpans,
+  normalizeTimerPreview,
   offSecondsToRepeatEvery,
   parseHmsString,
   repeatEveryToOffSeconds,
+  sameDeviceKind,
 } from "../utils/timers";
 import { HmsInput } from "../components/HmsInput";
 import { ExhaustIcon, FanIcon, LightsIcon, PumpIcon } from "../components/Icons";
 import { applyOptimisticActuatorOverride, replaceActuator } from "../utils/actuatorOverride";
-import { findActuatorByKind } from "../utils/actuators";
+import { resolveActuatorForTimerDevice } from "../utils/actuators";
 import { FriendlyError, toFriendlyError } from "../utils/friendlyError";
 import { CommandErrorRow } from "../components/CommandErrorRow";
 
@@ -52,6 +54,8 @@ export const TimersScreen: React.FC = () => {
     timerRules,
     setTimerRules,
     timerPreview,
+    timerLoadError,
+    clearTimerLoadError,
     refreshTimers,
     controlsPaused,
     setScreen,
@@ -63,7 +67,7 @@ export const TimersScreen: React.FC = () => {
   const deviceRules = useMemo(
     () =>
       timerRules
-        .filter((r) => r.deviceKind === selectedDevice)
+        .filter((r) => sameDeviceKind(r.deviceKind, selectedDevice))
         .sort((a, b) => a.priority - b.priority),
     [timerRules, selectedDevice]
   );
@@ -79,6 +83,7 @@ export const TimersScreen: React.FC = () => {
   const [saving, setSaving] = useState<boolean>(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [commandError, setCommandError] = useState<FriendlyError | null>(null);
+  const [conflictRuleIds, setConflictRuleIds] = useState<string[]>([]);
   const lastOverrideRef = React.useRef<{ mode: "Auto" | "Manual"; forceOn?: boolean; durationSec: number } | null>(null);
 
   useEffect(() => {
@@ -116,13 +121,18 @@ export const TimersScreen: React.FC = () => {
   const nowPct = (nowSeconds / 86400) * 100;
 
   const selectedActuator = useMemo(
-    () => findActuatorByKind(actuators, selectedDevice),
+    () => resolveActuatorForTimerDevice(actuators, selectedDevice),
     [actuators, selectedDevice]
   );
 
+  const normalizedPreview = useMemo(
+    () => (timerPreview ? normalizeTimerPreview(timerPreview) : null),
+    [timerPreview]
+  );
+
   const selectedDevicePreview = useMemo(
-    () => timerPreview?.devices.find((d) => d.deviceKind === selectedDevice),
-    [timerPreview, selectedDevice]
+    () => normalizedPreview?.devices.find((d) => sameDeviceKind(d.deviceKind, selectedDevice)),
+    [normalizedPreview, selectedDevice]
   );
 
   const overlapResult = useMemo(() => {
@@ -140,6 +150,13 @@ export const TimersScreen: React.FC = () => {
     setDraft({ ...draft, ...patch });
     setDirty(true);
     setStatusMsg(null);
+    setConflictRuleIds([]);
+  };
+
+  const showTimerError = (error: unknown) => {
+    const friendly = toFriendlyError(error, new Date(), { timer: true });
+    setStatusMsg(friendly.message);
+    setConflictRuleIds(friendly.conflictingRuleIds ?? []);
   };
 
   const handleToggleRuleEnabled = async (rule: TimerRuleDto, e: React.MouseEvent) => {
@@ -155,9 +172,9 @@ export const TimersScreen: React.FC = () => {
     if (!demoMode) {
       try {
         await api.setTimerRuleEnabled(rule.id, nextEnabled);
-        await refreshTimers();
+        await refreshTimers().catch(() => undefined);
       } catch (error) {
-        setStatusMsg(toFriendlyError(error).message);
+        showTimerError(error);
       }
     }
   };
@@ -166,7 +183,7 @@ export const TimersScreen: React.FC = () => {
     if (isDisconnected || deviceRules.length >= 8) return;
     const nextPriority = deviceRules.length + 1;
     const newRuleBase: Omit<TimerRuleDto, "id"> = {
-      actuatorId: selectedActuator?.id ?? `act-${selectedDevice}`,
+      actuatorId: null,
       deviceKind: selectedDevice,
       name: `Rule ${nextPriority}`,
       enabled: true,
@@ -194,9 +211,10 @@ export const TimersScreen: React.FC = () => {
       const created = await api.createTimerRule(newRuleBase);
       setTimerRules((prev) => [...prev, created]);
       setSelectedRuleId(created.id);
-      await refreshTimers();
+      setConflictRuleIds([]);
+      await refreshTimers().catch(() => undefined);
     } catch (error) {
-      setStatusMsg(toFriendlyError(error).message);
+      showTimerError(error);
     }
   };
 
@@ -215,9 +233,10 @@ export const TimersScreen: React.FC = () => {
       setTimerRules((prev) => prev.map((r) => (r.id === saved.id ? saved : r)));
       setDraft(saved);
       setDirty(false);
-      await refreshTimers();
+      setConflictRuleIds([]);
+      await refreshTimers().catch(() => undefined);
     } catch (error) {
-      setStatusMsg(toFriendlyError(error).message);
+      showTimerError(error);
     } finally {
       setSaving(false);
     }
@@ -228,6 +247,7 @@ export const TimersScreen: React.FC = () => {
     setDraft({ ...selectedRule });
     setDirty(false);
     setStatusMsg(null);
+    setConflictRuleIds([]);
   };
 
   const handleOverrideMode = async (mode: "Auto" | "Manual", forceOn?: boolean, durationSec = 1800) => {
@@ -274,6 +294,10 @@ export const TimersScreen: React.FC = () => {
     return segments.map((seg, idx) => {
       const leftPct = (seg.startSecond / 86400) * 100;
       const widthPct = Math.max(0.5, ((seg.endSecond - seg.startSecond) / 86400) * 100);
+
+      if (!seg.on && seg.mode !== "OverrideOn" && seg.mode !== "OverrideOff") {
+        return null;
+      }
 
       if (seg.mode === "OverrideOn" || seg.mode === "OverrideOff") {
         return (
@@ -335,6 +359,25 @@ export const TimersScreen: React.FC = () => {
         );
       }
 
+      // Live interval previews already emit one span per ON pulse.
+      if (seg.onSeconds == null && seg.offSeconds == null) {
+        return (
+          <div
+            key={idx}
+            style={{
+              position: "absolute",
+              left: `${leftPct}%`,
+              width: `${widthPct}%`,
+              top: 6,
+              bottom: 6,
+              borderRadius: 4,
+              background: isManual ? "rgba(0, 113, 227, 0.38)" : "#2F9BFF",
+              opacity: isManual ? 0.5 : 1,
+            }}
+          />
+        );
+      }
+
       // Interval pulses
       const cycle = (seg.onSeconds ?? 45) + (seg.offSeconds ?? 855);
       const ticks = renderIntervalTicks(seg.startSecond, seg.endSecond, cycle);
@@ -392,6 +435,16 @@ export const TimersScreen: React.FC = () => {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12, height: "100%" }}>
+      {timerLoadError && (
+        <CommandErrorRow
+          error={timerLoadError}
+          onRetry={() => {
+            void refreshTimers().catch(() => undefined);
+          }}
+          onDismiss={clearTimerLoadError}
+          onOpenSettings={() => setScreen("settings")}
+        />
+      )}
       {/* Top Card: Today · all devices (24h timeline) */}
       <section className="card" style={{ padding: "14px 18px 12px" }}>
         <div
@@ -467,12 +520,14 @@ export const TimersScreen: React.FC = () => {
           <div style={{ display: "flex", flexDirection: "column", gap: 4, position: "relative" }}>
             {DEVICE_ORDER.map((dev) => {
               const Icon = dev.icon;
-              const act = findActuatorByKind(actuators, dev.kind);
+              const act = resolveActuatorForTimerDevice(actuators, dev.kind);
               const isSelected = selectedDevice === dev.kind;
               const isManual = act?.mode?.toLowerCase() === "manual";
               const isOnline = act?.online !== false;
               const isOn = Boolean(act?.on);
-              const previewDev = timerPreview?.devices.find((d) => d.deviceKind === dev.kind);
+              const previewDev = normalizedPreview?.devices.find((d) =>
+                sameDeviceKind(d.deviceKind, dev.kind)
+              );
 
               return (
                 <div
@@ -681,6 +736,7 @@ export const TimersScreen: React.FC = () => {
           >
             {deviceRules.map((rule) => {
               const isSel = rule.id === selectedRule?.id;
+              const isConflict = conflictRuleIds.includes(rule.id);
               const repeat = offSecondsToRepeatEvery(rule.onSeconds ?? 45, rule.offSeconds ?? 855);
               const line1 =
                 rule.mode === "Interval"
@@ -704,7 +760,11 @@ export const TimersScreen: React.FC = () => {
                     padding: "10px 12px",
                     borderRadius: 11,
                     background: isSel ? "#0F2340" : "#0D1117",
-                    border: isSel ? "1.5px solid #0A84FF" : "1px solid #232B36",
+                    border: isConflict
+                      ? "1.5px solid #FF453A"
+                      : isSel
+                        ? "1.5px solid #0A84FF"
+                        : "1px solid #232B36",
                     display: "flex",
                     alignItems: "center",
                     gap: 10,

@@ -1,4 +1,5 @@
 import { ApiError, ApiNetworkError, ApiTimeoutError } from "../services/apiClient";
+import { readConflictingRuleIds } from "./timers";
 
 export type ErrorKind =
   | "unreachable"
@@ -18,7 +19,15 @@ export interface FriendlyError {
   code: string;
   at: Date;
   canRetry: boolean;
+  conflictingRuleIds?: string[];
 }
+
+export interface FriendlyErrorOptions {
+  timer?: boolean;
+}
+
+export const TIMER_OVERLAP_MESSAGE =
+  "This timer overlaps another rule for the same device. Adjust the times or turn the other rule off.";
 
 const ALLOWED_HELD_REASONS = new Set([
   "Interlock active",
@@ -95,16 +104,29 @@ function classify(err: unknown): { kind: ErrorKind; code: string } {
  * Maps a thrown request/command failure to UI-safe copy.
  * Classification uses status codes and error types only — never response body text.
  */
-export function toFriendlyError(err: unknown, at = new Date()): FriendlyError {
+export function toFriendlyError(
+  err: unknown,
+  at = new Date(),
+  options?: FriendlyErrorOptions
+): FriendlyError {
   if (err instanceof ApiError || err instanceof Error) {
     console.error("[hydrotronics]", err);
   }
 
   const { kind, code } = classify(err);
   let message = MESSAGES[kind];
+  let conflictingRuleIds: string[] | undefined;
   if (kind === "conflict") {
-    const held = readHeldReason(err);
-    if (held) message = `${message} ${held}.`;
+    if (options?.timer) {
+      message = TIMER_OVERLAP_MESSAGE;
+      if (err instanceof ApiError) {
+        const ids = readConflictingRuleIds(err.body);
+        if (ids.length > 0) conflictingRuleIds = ids;
+      }
+    } else {
+      const held = readHeldReason(err);
+      if (held) message = `${message} ${held}.`;
+    }
   }
 
   return {
@@ -112,7 +134,8 @@ export function toFriendlyError(err: unknown, at = new Date()): FriendlyError {
     message,
     code,
     at,
-    canRetry: kind !== "auth" && kind !== "validation",
+    canRetry: kind !== "auth" && kind !== "validation" && !(options?.timer && kind === "conflict"),
+    ...(conflictingRuleIds ? { conflictingRuleIds } : {}),
   };
 }
 

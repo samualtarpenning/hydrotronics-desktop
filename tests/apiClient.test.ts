@@ -25,6 +25,73 @@ describe("HydrotronicsApiClient", () => {
     expect((init.headers as Record<string, string>)["X-Api-Key"]).toBe("test-secret-key");
   });
 
+  it("creates timer rules with deviceKind and full day names, omitting actuatorId", async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 201,
+      headers: new Headers({ "content-type": "application/json" }),
+      json: async () => ({
+        id: "4d26cb5c-92d7-4385-a586-247ba60a3cfb",
+        actuatorId: "55555555-5555-4555-8555-555555555555",
+        deviceKind: "lights",
+        name: "Daylight",
+        enabled: true,
+        priority: 1,
+        mode: "Window",
+        daysOfWeek: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+        startTime: "06:00:00",
+        endTime: "20:00:00",
+        desiredOn: true,
+        onSeconds: null,
+        offSeconds: null,
+        windowStart: null,
+        windowEnd: null,
+        followPhotoperiod: false,
+      }),
+      text: async () => "",
+    });
+
+    const client = new HydrotronicsApiClient({
+      baseUrl: "https://api.hydrotronicspro.com/",
+      apiKey: "test-secret-key",
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+
+    const created = await client.createTimerRule({
+      actuatorId: "act-lights",
+      deviceKind: "lights",
+      name: "Daylight",
+      enabled: true,
+      priority: 1,
+      mode: "Window",
+      daysOfWeek: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+      startTime: "06:00:00",
+      endTime: "20:00:00",
+      desiredOn: true,
+      onSeconds: null,
+      offSeconds: null,
+      windowStart: null,
+      windowEnd: null,
+      followPhotoperiod: false,
+    });
+
+    const [, init] = mockFetch.mock.calls[0];
+    const body = JSON.parse(String(init.body));
+    expect(body.actuatorId).toBeUndefined();
+    expect(body.deviceKind).toBe("lights");
+    expect(body.daysOfWeek).toEqual([
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+      "Sunday",
+    ]);
+    expect(created.daysOfWeek).toEqual(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
+    expect(created.deviceKind).toBe("lights");
+  });
+
   it("builds camera timelapse export URL with query params", () => {
     const client = new HydrotronicsApiClient({
       baseUrl: "https://api.hydrotronicspro.com",
