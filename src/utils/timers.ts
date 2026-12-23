@@ -1,6 +1,54 @@
-import { DayCode, TimerRuleDto } from "../types/api";
+import {
+  DayCode,
+  DeviceKind,
+  TimerDevicePreview,
+  TimerPreviewResponse,
+  TimerPreviewSegment,
+  TimerRuleDto,
+  TimerRuleWriteRequest,
+} from "../types/api";
+import { canonicalDeviceKind } from "./actuators";
 
 export const ALL_DAYS: DayCode[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+export const SERVER_DAY_NAMES = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+] as const;
+
+export type ServerDayName = (typeof SERVER_DAY_NAMES)[number];
+
+const DAY_NAME_BY_CODE: Record<DayCode, ServerDayName> = {
+  sun: "Sunday",
+  mon: "Monday",
+  tue: "Tuesday",
+  wed: "Wednesday",
+  thu: "Thursday",
+  fri: "Friday",
+  sat: "Saturday",
+};
+
+const DAY_CODE_BY_TOKEN: Record<string, DayCode> = {
+  sunday: "sun",
+  sun: "sun",
+  monday: "mon",
+  mon: "mon",
+  tuesday: "tue",
+  tue: "tue",
+  wednesday: "wed",
+  wed: "wed",
+  thursday: "thu",
+  thu: "thu",
+  friday: "fri",
+  fri: "fri",
+  saturday: "sat",
+  sat: "sat",
+};
 
 export const DAY_LABELS: Record<DayCode, string> = {
   mon: "M",
@@ -42,6 +90,7 @@ export function hmsToSeconds(parts: HmsParts): number {
 
 /**
  * Parses "HH:mm:ss" (or "HH:mm") into seconds since midnight.
+ * "24:00:00" is the exclusive end of the local day (86400).
  */
 export function parseHmsString(hms: string | null | undefined): number {
   if (!hms) return 0;
@@ -49,7 +98,34 @@ export function parseHmsString(hms: string | null | undefined): number {
   const h = parts[0] ?? 0;
   const m = parts[1] ?? 0;
   const s = parts[2] ?? 0;
-  return h * 3600 + m * 60 + s;
+  return Math.max(0, Math.min(86400, h * 3600 + m * 60 + s));
+}
+
+export function toUiDayCode(day: string | null | undefined): DayCode | null {
+  if (!day) return null;
+  return DAY_CODE_BY_TOKEN[day.trim().toLowerCase()] ?? null;
+}
+
+export function toServerDayName(day: string | null | undefined): ServerDayName | null {
+  const code = toUiDayCode(day);
+  return code ? DAY_NAME_BY_CODE[code] : null;
+}
+
+export function toUiDaysOfWeek(days: unknown): DayCode[] | null {
+  if (days == null) return null;
+  if (!Array.isArray(days)) return null;
+  const mapped = days
+    .map((day) => (typeof day === "string" ? toUiDayCode(day) : null))
+    .filter((day): day is DayCode => day != null);
+  if (mapped.length === 0) return null;
+  return ALL_DAYS.filter((day) => mapped.includes(day));
+}
+
+/** Full English names required by live v4.5.2 (`Monday`, not `mon`). */
+export function toServerDaysOfWeek(days: unknown): string[] | null {
+  const uiDays = toUiDaysOfWeek(days);
+  if (!uiDays || uiDays.length === 0) return null;
+  return uiDays.map((day) => DAY_NAME_BY_CODE[day]);
 }
 
 /**
@@ -78,11 +154,12 @@ export function offSecondsToRepeatEvery(onSeconds: number, offSeconds: number): 
 /**
  * Summarizes selected days into "Every day", "Weekdays", "Weekends", or "Mon, Wed, Fri".
  */
-export function formatDaysSummary(days: DayCode[] | null): string {
-  if (!days || days.length === 0 || days.length === 7) return "Every day";
-  const set = new Set(days);
+export function formatDaysSummary(days: DayCode[] | string[] | null): string {
+  const normalized = toUiDaysOfWeek(days);
+  if (!normalized || normalized.length === 0 || normalized.length === 7) return "Every day";
+  const set = new Set(normalized);
   if (
-    days.length === 5 &&
+    normalized.length === 5 &&
     set.has("mon") &&
     set.has("tue") &&
     set.has("wed") &&
@@ -91,7 +168,7 @@ export function formatDaysSummary(days: DayCode[] | null): string {
   ) {
     return "Weekdays";
   }
-  if (days.length === 2 && set.has("sat") && set.has("sun")) {
+  if (normalized.length === 2 && set.has("sat") && set.has("sun")) {
     return "Weekends";
   }
   const names: Record<DayCode, string> = {
@@ -104,6 +181,219 @@ export function formatDaysSummary(days: DayCode[] | null): string {
     sun: "Sun",
   };
   return ALL_DAYS.filter((d) => set.has(d)).map((d) => names[d]).join(", ");
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
+function asString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function asNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) {
+    return Number(value);
+  }
+  return null;
+}
+
+function asBoolean(value: unknown): boolean | null {
+  if (typeof value === "boolean") return value;
+  return null;
+}
+
+function normalizeMode(value: unknown): "Window" | "Interval" {
+  return String(value ?? "").toLowerCase() === "interval" ? "Interval" : "Window";
+}
+
+function previewModeFromSource(
+  source: string | null | undefined,
+  on: boolean
+): TimerPreviewSegment["mode"] {
+  const token = (source ?? "").trim().toLowerCase();
+  if (token === "overrideon" || token === "manualon" || token === "override_on") return "OverrideOn";
+  if (token === "overrideoff" || token === "manualoff" || token === "override_off") return "OverrideOff";
+  if (token.includes("override") || token.includes("manual")) {
+    return on ? "OverrideOn" : "OverrideOff";
+  }
+  if (token === "interval") return "Interval";
+  return "Window";
+}
+
+export function normalizeTimerRule(raw: unknown): TimerRuleDto | null {
+  const record = asRecord(raw);
+  if (!record) return null;
+  const id = asString(record.id);
+  const deviceKind = canonicalDeviceKind(asString(record.deviceKind) ?? asString(record.kind));
+  if (!id || !deviceKind) return null;
+  const mode = normalizeMode(record.mode);
+  return {
+    id,
+    actuatorId: asString(record.actuatorId),
+    deviceKind,
+    name: asString(record.name) ?? "Rule",
+    enabled: record.enabled !== false,
+    priority: asNumber(record.priority) ?? 0,
+    mode,
+    daysOfWeek: toUiDaysOfWeek(record.daysOfWeek),
+    startTime: asString(record.startTime),
+    endTime: asString(record.endTime),
+    desiredOn: asBoolean(record.desiredOn),
+    onSeconds: asNumber(record.onSeconds),
+    offSeconds: asNumber(record.offSeconds),
+    windowStart: asString(record.windowStart),
+    windowEnd: asString(record.windowEnd),
+    followPhotoperiod: record.followPhotoperiod === true,
+  };
+}
+
+export function normalizeTimerRules(payload: unknown): TimerRuleDto[] {
+  if (!Array.isArray(payload)) return [];
+  return payload.map(normalizeTimerRule).filter((rule): rule is TimerRuleDto => rule != null);
+}
+
+/**
+ * Builds the live v4.5.2 write body: deviceKind, full day names, no actuatorId.
+ */
+export function toTimerRuleWriteRequest(
+  rule: Omit<TimerRuleDto, "id"> | TimerRuleDto
+): TimerRuleWriteRequest {
+  const deviceKind = canonicalDeviceKind(rule.deviceKind) ?? "pump";
+  const mode = normalizeMode(rule.mode);
+  const body: TimerRuleWriteRequest = {
+    deviceKind,
+    name: rule.name.trim() || "Rule",
+    enabled: rule.enabled,
+    priority: rule.priority,
+    mode,
+    daysOfWeek: toServerDaysOfWeek(rule.daysOfWeek),
+    followPhotoperiod: rule.followPhotoperiod === true,
+  };
+
+  if (mode === "Window") {
+    body.startTime = rule.startTime;
+    body.endTime = rule.endTime;
+    body.desiredOn = rule.desiredOn !== false;
+  } else {
+    body.onSeconds = Math.max(1, rule.onSeconds ?? 45);
+    body.offSeconds = Math.max(1, rule.offSeconds ?? 855);
+    body.windowStart = rule.windowStart;
+    body.windowEnd = rule.windowEnd;
+    body.desiredOn = null;
+  }
+
+  return body;
+}
+
+function segmentBounds(record: Record<string, unknown>): { startSecond: number; endSecond: number } | null {
+  const startSecond = asNumber(record.startSecond);
+  const endSecond = asNumber(record.endSecond);
+  if (startSecond != null && endSecond != null && endSecond > startSecond) {
+    return {
+      startSecond: Math.max(0, Math.min(86400, startSecond)),
+      endSecond: Math.max(0, Math.min(86400, endSecond)),
+    };
+  }
+  const startTime = asString(record.startTime);
+  const endTime = asString(record.endTime);
+  if (!startTime || !endTime) return null;
+  const start = parseHmsString(startTime);
+  const end = parseHmsString(endTime);
+  if (end <= start) return null;
+  return { startSecond: start, endSecond: end };
+}
+
+function normalizePreviewSegment(raw: unknown): TimerPreviewSegment | null {
+  const record = asRecord(raw);
+  if (!record) return null;
+  const bounds = segmentBounds(record);
+  if (!bounds) return null;
+  const on =
+    asBoolean(record.on) ??
+    asBoolean(record.desiredOn) ??
+    (previewModeFromSource(asString(record.mode) ?? asString(record.source), true) !== "OverrideOff");
+  const source = asString(record.source) ?? asString(record.mode) ?? undefined;
+  const mode = previewModeFromSource(asString(record.mode) ?? asString(record.source), on);
+  const ruleName = asString(record.ruleName) ?? asString(record.label) ?? undefined;
+  return {
+    startSecond: bounds.startSecond,
+    endSecond: bounds.endSecond,
+    on: mode === "OverrideOff" ? false : on,
+    mode,
+    source,
+    ruleId: asString(record.ruleId) ?? undefined,
+    ruleName,
+    label: asString(record.label) ?? ruleName,
+    onSeconds: asNumber(record.onSeconds) ?? undefined,
+    offSeconds: asNumber(record.offSeconds) ?? undefined,
+  };
+}
+
+function normalizePreviewDevice(raw: unknown): TimerDevicePreview | null {
+  const record = asRecord(raw);
+  if (!record) return null;
+  const deviceKind = canonicalDeviceKind(asString(record.deviceKind) ?? asString(record.kind));
+  if (!deviceKind) return null;
+  const rawSegments = Array.isArray(record.segments)
+    ? record.segments
+    : Array.isArray(record.intervals)
+      ? record.intervals
+      : [];
+  return {
+    deviceKind,
+    actuatorId: asString(record.actuatorId) ?? undefined,
+    segments: rawSegments
+      .map(normalizePreviewSegment)
+      .filter((segment): segment is TimerPreviewSegment => segment != null),
+    nextChangeAtUtc: asString(record.nextChangeAtUtc),
+    nextChangeLabel: asString(record.nextChangeLabel),
+  };
+}
+
+/** Accepts live `intervals[]` and upcoming `segments[]`, returning one internal model. */
+export function normalizeTimerPreview(payload: unknown): TimerPreviewResponse {
+  const record = asRecord(payload) ?? {};
+  const devices = Array.isArray(record.devices)
+    ? record.devices
+        .map(normalizePreviewDevice)
+        .filter((device): device is TimerDevicePreview => device != null)
+    : [];
+  return {
+    date: asString(record.date) ?? "",
+    timeZone: asString(record.timeZone) ?? undefined,
+    devices,
+  };
+}
+
+export function readConflictingRuleIds(body: string | undefined | null): string[] {
+  if (!body) return [];
+  try {
+    const parsed = JSON.parse(body) as unknown;
+    const record = asRecord(parsed);
+    if (!record) return [];
+    const raw = record.conflictingRuleIds ?? record.ConflictingRuleIds;
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map((id) => (typeof id === "string" ? id.trim() : ""))
+      .filter((id) => id.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+export function sameDeviceKind(a: string | null | undefined, b: string | null | undefined): boolean {
+  const left = canonicalDeviceKind(a);
+  const right = canonicalDeviceKind(b);
+  return left != null && left === right;
+}
+
+export function deviceKindOrFallback(kind: string | null | undefined, fallback: DeviceKind = "pump"): DeviceKind {
+  return canonicalDeviceKind(kind) ?? fallback;
 }
 
 export interface TimeSpan {
@@ -139,9 +429,11 @@ export function getRuleActiveSpans(rule: TimerRuleDto): TimeSpan[] {
   ];
 }
 
-function daysOverlap(a: DayCode[] | null, b: DayCode[] | null): boolean {
-  const setA = new Set(a && a.length > 0 ? a : ALL_DAYS);
-  const listB = b && b.length > 0 ? b : ALL_DAYS;
+function daysOverlap(a: DayCode[] | string[] | null, b: DayCode[] | string[] | null): boolean {
+  const left = toUiDaysOfWeek(a);
+  const right = toUiDaysOfWeek(b);
+  const setA = new Set(left && left.length > 0 ? left : ALL_DAYS);
+  const listB = right && right.length > 0 ? right : ALL_DAYS;
   return listB.some((d) => setA.has(d));
 }
 
@@ -160,7 +452,7 @@ export function checkRuleOverlaps(
   siblingRules: TimerRuleDto[]
 ): OverlapResult {
   const others = siblingRules.filter(
-    (r) => r.id !== candidate.id && r.deviceKind === candidate.deviceKind && r.enabled
+    (r) => r.id !== candidate.id && sameDeviceKind(r.deviceKind, candidate.deviceKind) && r.enabled
   );
 
   if (others.length === 0) {

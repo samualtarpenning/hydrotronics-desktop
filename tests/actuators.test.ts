@@ -3,6 +3,7 @@ import {
   canonicalActuatorKind,
   findActuatorByKind,
   isLightsKind,
+  resolveActuatorForTimerDevice,
   sortActuatorsByRelayIndex,
 } from "../src/utils/actuators";
 import { normalizeActuators } from "../src/utils/apiNormalize";
@@ -21,6 +22,7 @@ describe("actuator helpers", () => {
     expect(canonicalActuatorKind("lights")).toBe("lights");
     expect(isLightsKind("light")).toBe(true);
     expect(findActuatorByKind(sample, "lights")?.id).toBe("lights");
+    expect(resolveActuatorForTimerDevice(sample, "lights")?.id).toBe("lights");
   });
 
   it("orders relays by relayIndex including firmware index 0", () => {

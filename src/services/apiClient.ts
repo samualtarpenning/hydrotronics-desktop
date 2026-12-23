@@ -16,6 +16,12 @@ import {
   TimerRuleDto,
 } from "../types/api";
 import {
+  normalizeTimerPreview,
+  normalizeTimerRule,
+  normalizeTimerRules,
+  toTimerRuleWriteRequest,
+} from "../utils/timers";
+import {
   backendMetricName,
   normalizeActuator,
   normalizeActuators,
@@ -289,27 +295,41 @@ export class HydrotronicsApiClient {
     if (params?.deviceKind) qs.set("deviceKind", params.deviceKind);
     if (params?.actuatorId) qs.set("actuatorId", params.actuatorId);
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
-    return this.request<TimerRuleDto[]>("GET", `/api/v2/timers/rules${suffix}`);
+    return this.request<unknown>("GET", `/api/v2/timers/rules${suffix}`).then(normalizeTimerRules);
   }
 
   createTimerRule(rule: Omit<TimerRuleDto, "id">): Promise<TimerRuleDto> {
-    return this.request<TimerRuleDto>("POST", "/api/v2/timers/rules", rule);
+    return this.request<unknown>("POST", "/api/v2/timers/rules", toTimerRuleWriteRequest(rule)).then(
+      (payload) => {
+        const created = normalizeTimerRule(payload);
+        if (!created) throw new Error("Timer rule response was empty");
+        return created;
+      }
+    );
   }
 
   updateTimerRule(id: string, rule: TimerRuleDto): Promise<TimerRuleDto> {
-    return this.request<TimerRuleDto>(
+    return this.request<unknown>(
       "PUT",
       `/api/v2/timers/rules/${encodeURIComponent(id)}`,
-      rule
-    );
+      toTimerRuleWriteRequest(rule)
+    ).then((payload) => {
+      const saved = normalizeTimerRule(payload);
+      if (!saved) throw new Error("Timer rule response was empty");
+      return saved;
+    });
   }
 
   setTimerRuleEnabled(id: string, enabled: boolean): Promise<TimerRuleDto> {
-    return this.request<TimerRuleDto>(
+    return this.request<unknown>(
       "PATCH",
       `/api/v2/timers/rules/${encodeURIComponent(id)}/enabled`,
       { enabled }
-    );
+    ).then((payload) => {
+      const saved = normalizeTimerRule(payload);
+      if (!saved) throw new Error("Timer rule response was empty");
+      return saved;
+    });
   }
 
   deleteTimerRule(id: string): Promise<void> {
@@ -322,9 +342,8 @@ export class HydrotronicsApiClient {
   getTimerPreview(date: string, deviceKind?: DeviceKind): Promise<TimerPreviewResponse> {
     const qs = new URLSearchParams({ date });
     if (deviceKind) qs.set("deviceKind", deviceKind);
-    return this.request<TimerPreviewResponse>(
-      "GET",
-      `/api/v2/timers/preview?${qs.toString()}`
+    return this.request<unknown>("GET", `/api/v2/timers/preview?${qs.toString()}`).then(
+      normalizeTimerPreview
     );
   }
 

@@ -353,6 +353,7 @@ export const DEMO_TIMER_PREVIEW: TimerPreviewResponse = {
         {
           startSecond: 6 * 3600,
           endSecond: 20 * 3600,
+          on: true,
           mode: "Window",
           ruleId: "rule-lights-1",
           label: "ON 06:00 – 20:00",
@@ -367,6 +368,7 @@ export const DEMO_TIMER_PREVIEW: TimerPreviewResponse = {
         {
           startSecond: 0,
           endSecond: 6 * 3600,
+          on: true,
           mode: "Interval",
           ruleId: "rule-pump-2",
           onSeconds: 30,
@@ -375,6 +377,7 @@ export const DEMO_TIMER_PREVIEW: TimerPreviewResponse = {
         {
           startSecond: 6 * 3600,
           endSecond: 20 * 3600,
+          on: true,
           mode: "Interval",
           ruleId: "rule-pump-1",
           onSeconds: 45,
@@ -383,6 +386,7 @@ export const DEMO_TIMER_PREVIEW: TimerPreviewResponse = {
         {
           startSecond: 20 * 3600,
           endSecond: 24 * 3600,
+          on: true,
           mode: "Interval",
           ruleId: "rule-pump-2",
           onSeconds: 30,
@@ -398,6 +402,7 @@ export const DEMO_TIMER_PREVIEW: TimerPreviewResponse = {
         {
           startSecond: 6 * 3600,
           endSecond: 12 * 3600 + 28 * 60,
+          on: true,
           mode: "Interval",
           ruleId: "rule-fan-1",
           onSeconds: 300,
@@ -406,6 +411,7 @@ export const DEMO_TIMER_PREVIEW: TimerPreviewResponse = {
         {
           startSecond: 12 * 3600 + 28 * 60,
           endSecond: 24 * 3600,
+          on: true,
           mode: "OverrideOn",
           label: "Manual ON · until 12:52 PM",
         },
@@ -419,6 +425,7 @@ export const DEMO_TIMER_PREVIEW: TimerPreviewResponse = {
         {
           startSecond: 7 * 3600,
           endSecond: 12 * 3600 + 28 * 60,
+          on: true,
           mode: "Window",
           ruleId: "rule-exhaust-1",
           label: "ON 07:00 – 20:00",
@@ -426,6 +433,7 @@ export const DEMO_TIMER_PREVIEW: TimerPreviewResponse = {
         {
           startSecond: 12 * 3600 + 28 * 60,
           endSecond: 24 * 3600,
+          on: false,
           mode: "OverrideOff",
           label: "Manual OFF · 12 min left",
         },
