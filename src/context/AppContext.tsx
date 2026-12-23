@@ -261,10 +261,17 @@ function parseInitialParams(): {
       : "connected";
   const rawShot = params.get("shot");
   const timersShot: TimersShot | null =
-    rawShot === "empty" || rawShot === "preview" || rawShot === "editor" || rawShot === "week"
+    rawShot === "empty" ||
+    rawShot === "preview" ||
+    rawShot === "editor" ||
+    rawShot === "week" ||
+    rawShot === "canvas" ||
+    rawShot === "drag" ||
+    rawShot === "inspector" ||
+    rawShot === "presets"
       ? rawShot
       : demo && screen === "timers"
-        ? "empty"
+        ? "canvas"
         : null;
   return {
     demo,

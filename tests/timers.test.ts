@@ -236,11 +236,11 @@ describe("timeline normalization", () => {
 });
 
 describe("5-minute snap and drag math", () => {
-  it("snaps to 5 minutes by default, 1 minute with Alt, 1 second with Shift", () => {
+  it("snaps to 5 minutes by default, 1 minute with Shift, 1 second with Alt", () => {
     expect(snapSeconds(7 * 3600 + 2 * 60 + 20)).toBe(7 * 3600);
     expect(snapSeconds(7 * 3600 + 3 * 60)).toBe(7 * 3600 + 5 * 60);
-    expect(snapSeconds(7 * 3600 + 2 * 60 + 20, { alt: true })).toBe(7 * 3600 + 2 * 60);
-    expect(snapSeconds(7 * 3600 + 2 * 60 + 20, { shift: true })).toBe(7 * 3600 + 2 * 60 + 20);
+    expect(snapSeconds(7 * 3600 + 2 * 60 + 20, { shift: true })).toBe(7 * 3600 + 2 * 60);
+    expect(snapSeconds(7 * 3600 + 2 * 60 + 20, { alt: true })).toBe(7 * 3600 + 2 * 60 + 20);
   });
 
   it("maps pointer x to seconds and keeps lights length when dragging the start", () => {

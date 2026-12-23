@@ -14,7 +14,7 @@ import {
   TimerRuleDto,
 } from "../types/api";
 
-export const DEMO_NOW_TIMERS = new Date(2026, 11, 22, 20, 3, 0);
+export const DEMO_NOW_TIMERS = new Date(2026, 11, 22, 22, 15, 0);
 export const DEMO_NOW_VIDEO = new Date("2026-12-22T18:42:18-06:00");
 export const DEMO_NOW_CONTROLS = new Date("2026-12-22T18:56:00-06:00");
 export const DEMO_NOW_PENDING = new Date(2026, 11, 22, 19, 31, 0);
@@ -629,19 +629,26 @@ const ALL_WEEK: TimerRuleDto["daysOfWeek"] = [
   "Sunday",
 ];
 
-export type TimersShot = "empty" | "preview" | "editor" | "week";
+export type TimersShot = "empty" | "preview" | "editor" | "week" | "canvas" | "drag" | "inspector" | "presets";
 
 export const DEMO_TIMERS_ACTUATORS_EMPTY: ActuatorDto[] = [
-  { id: "act-lights", kind: "lights", name: "Lights", relayIndex: 0, on: false, online: true, mode: "Manual", override: { on: false, untilAuto: true } },
+  { id: "act-lights", kind: "lights", name: "Lights", relayIndex: 0, on: false, online: true, mode: "Auto", override: null },
   { id: "act-pump", kind: "pump", name: "Pumps", relayIndex: 1, on: false, online: true, mode: "Auto", override: null },
-  { id: "act-fan", kind: "fan", name: "Fans", relayIndex: 2, on: true, online: true, mode: "Manual", override: { on: true, untilAuto: true } },
+  { id: "act-fan", kind: "fan", name: "Fans", relayIndex: 2, on: false, online: true, mode: "Auto", override: null },
   { id: "act-exhaust", kind: "exhaust", name: "Exhaust", relayIndex: 3, on: false, online: true, mode: "Auto", override: null },
 ];
 
 export const DEMO_TIMERS_ACTUATORS_RULES: ActuatorDto[] = [
-  { id: "act-lights", kind: "light", name: "Lights", relayIndex: 0, on: false, online: true, mode: "Manual", override: { on: false, untilAuto: true } },
+  { id: "act-lights", kind: "light", name: "Lights", relayIndex: 0, on: true, online: true, mode: "Auto", override: null },
+  { id: "act-pump", kind: "pump", name: "Pumps", relayIndex: 1, on: true, online: true, mode: "Auto", override: null },
+  { id: "act-fan", kind: "fan", name: "Fans", relayIndex: 2, on: true, online: true, mode: "Manual", override: { on: true, remainingSeconds: 3600, untilAuto: false } },
+  { id: "act-exhaust", kind: "exhaust", name: "Exhaust", relayIndex: 3, on: false, online: true, mode: "Auto", override: null },
+];
+
+export const DEMO_TIMERS_ACTUATORS_PRESETS: ActuatorDto[] = [
+  { id: "act-lights", kind: "light", name: "Lights", relayIndex: 0, on: true, online: true, mode: "Auto", override: null },
   { id: "act-pump", kind: "pump", name: "Pumps", relayIndex: 1, on: false, online: true, mode: "Auto", override: null },
-  { id: "act-fan", kind: "fan", name: "Fans", relayIndex: 2, on: true, online: true, mode: "Manual", override: { on: true, untilAuto: true } },
+  { id: "act-fan", kind: "fan", name: "Fans", relayIndex: 2, on: true, online: true, mode: "Manual", override: { on: true, remainingSeconds: 3600, untilAuto: false } },
   { id: "act-exhaust", kind: "exhaust", name: "Exhaust", relayIndex: 3, on: false, online: true, mode: "Auto", override: null },
 ];
 
@@ -649,7 +656,7 @@ export const DEMO_FRUITING_RULES: TimerRuleDto[] = [
   {
     id: "rule-lights-day",
     deviceKind: "lights",
-    name: "Daylight",
+    name: "Daylight window",
     enabled: true,
     mode: "Window",
     daysOfWeek: ALL_WEEK,
@@ -681,7 +688,7 @@ export const DEMO_FRUITING_RULES: TimerRuleDto[] = [
   {
     id: "rule-fan-all",
     deviceKind: "fan",
-    name: "On all day",
+    name: "24 h circulation",
     enabled: true,
     mode: "Window",
     daysOfWeek: ALL_WEEK,
@@ -712,12 +719,107 @@ export const DEMO_FRUITING_RULES: TimerRuleDto[] = [
   },
 ];
 
+export const DEMO_PRESET_PUMP_RULES: TimerRuleDto[] = [
+  DEMO_FRUITING_RULES[0],
+  {
+    id: "rule-pump-day",
+    deviceKind: "pump",
+    name: "Day pump",
+    enabled: true,
+    mode: "Window",
+    daysOfWeek: ALL_WEEK,
+    startTime: "08:00:00",
+    endTime: "18:00:00",
+    desiredOn: true,
+    onSeconds: null,
+    offSeconds: null,
+    windowStart: null,
+    windowEnd: null,
+    followPhotoperiod: false,
+  },
+  DEMO_FRUITING_RULES[2],
+  DEMO_FRUITING_RULES[3],
+];
+
+export const DEMO_INSPECTOR_RULES: TimerRuleDto[] = [
+  ...DEMO_FRUITING_RULES,
+  {
+    id: "rule-lights-dusk",
+    deviceKind: "lights",
+    name: "Dusk check",
+    enabled: false,
+    mode: "Window",
+    daysOfWeek: ALL_WEEK,
+    startTime: "22:00:00",
+    endTime: "22:30:00",
+    desiredOn: true,
+    onSeconds: null,
+    offSeconds: null,
+    windowStart: null,
+    windowEnd: null,
+    followPhotoperiod: false,
+  },
+];
+
+export const DEMO_DRAG_RULES: TimerRuleDto[] = [
+  DEMO_FRUITING_RULES[0],
+  {
+    id: "rule-fan-circ",
+    deviceKind: "fan",
+    name: "Air circulation",
+    enabled: true,
+    mode: "Window",
+    daysOfWeek: ALL_WEEK,
+    startTime: "08:00:00",
+    endTime: "21:30:00",
+    desiredOn: true,
+    onSeconds: null,
+    offSeconds: null,
+    windowStart: null,
+    windowEnd: null,
+    followPhotoperiod: false,
+  },
+  {
+    id: "rule-exhaust-eve",
+    deviceKind: "exhaust",
+    name: "Evening vent",
+    enabled: true,
+    mode: "Window",
+    daysOfWeek: ALL_WEEK,
+    startTime: "18:00:00",
+    endTime: "22:00:00",
+    desiredOn: true,
+    onSeconds: null,
+    offSeconds: null,
+    windowStart: null,
+    windowEnd: null,
+    followPhotoperiod: false,
+  },
+];
+
 export function demoTimersForShot(shot: TimersShot | null): {
   actuators: ActuatorDto[];
   rules: TimerRuleDto[];
 } {
-  if (shot === "editor" || shot === "week") {
-    return { actuators: DEMO_TIMERS_ACTUATORS_RULES, rules: DEMO_FRUITING_RULES };
+  if (shot === "empty") {
+    return { actuators: DEMO_TIMERS_ACTUATORS_EMPTY, rules: [] };
   }
-  return { actuators: DEMO_TIMERS_ACTUATORS_EMPTY, rules: [] };
+  if (shot === "presets" || shot === "preview") {
+    return { actuators: DEMO_TIMERS_ACTUATORS_PRESETS, rules: DEMO_PRESET_PUMP_RULES };
+  }
+  if (shot === "inspector" || shot === "editor") {
+    return { actuators: DEMO_TIMERS_ACTUATORS_RULES, rules: DEMO_INSPECTOR_RULES };
+  }
+  if (shot === "drag") {
+    return {
+      actuators: [
+        { id: "act-lights", kind: "light", name: "Lights", relayIndex: 0, on: true, online: true, mode: "Auto", override: null },
+        { id: "act-pump", kind: "pump", name: "Pumps", relayIndex: 1, on: false, online: true, mode: "Auto", override: null },
+        { id: "act-fan", kind: "fan", name: "Fans", relayIndex: 2, on: true, online: true, mode: "Auto", override: null },
+        { id: "act-exhaust", kind: "exhaust", name: "Exhaust", relayIndex: 3, on: true, online: true, mode: "Auto", override: null },
+      ],
+      rules: DEMO_DRAG_RULES,
+    };
+  }
+  return { actuators: DEMO_TIMERS_ACTUATORS_RULES, rules: DEMO_FRUITING_RULES };
 }
