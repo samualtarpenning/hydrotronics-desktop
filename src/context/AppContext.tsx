@@ -248,6 +248,7 @@ function parseInitialParams(): {
   const validScreens: ScreenId[] = [
     "home",
     "trends",
+    "reports",
     "controls",
     "timers",
     "video",

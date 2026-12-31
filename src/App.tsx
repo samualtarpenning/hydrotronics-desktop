@@ -4,6 +4,7 @@ import { Sidebar } from "./components/Sidebar";
 import { Header } from "./components/Header";
 import { HomeScreen } from "./screens/HomeScreen";
 import { TrendsScreen } from "./screens/TrendsScreen";
+import { ReportsScreen } from "./reports/ReportsScreen";
 import { ControlsScreen } from "./screens/ControlsScreen";
 import { TimersScreen } from "./screens/TimersScreen";
 import { VideoScreen } from "./screens/VideoScreen";
@@ -25,6 +26,8 @@ const ActiveScreen: React.FC = () => {
       return <HomeScreen />;
     case "trends":
       return <TrendsScreen />;
+    case "reports":
+      return <ReportsScreen />;
     case "controls":
       return <ControlsScreen />;
     case "timers":
