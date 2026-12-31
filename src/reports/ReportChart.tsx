@@ -102,9 +102,69 @@ function drawScatter(canvas: HTMLCanvasElement, chart: ReportChartModel): void {
   }
 }
 
+function drawBars(canvas: HTMLCanvasElement, chart: ReportChartModel): void {
+  const cssWidth = canvas.clientWidth || 640;
+  const cssHeight = canvas.clientHeight || 240;
+  const ctx = sizeCanvas(canvas, cssWidth, cssHeight);
+  if (!ctx) return;
+  ctx.clearRect(0, 0, cssWidth, cssHeight);
+  const leftAxis = chart.leftAxis ?? { min: 0, max: 1, ticks: [0, 1], unit: "" };
+  const left = 48;
+  const right = 12;
+  const top = 12;
+  const bottom = 36;
+  const plotW = Math.max(1, cssWidth - left - right);
+  const plotH = Math.max(1, cssHeight - top - bottom);
+  const categories = Math.max(chart.labels.length, ...chart.series.map((series) => series.values.length), 1);
+  const seriesCount = Math.max(chart.series.length, 1);
+  const groupW = plotW / categories;
+  const inner = groupW * 0.72;
+  const gap = Math.max(1, inner * 0.08);
+  const barW = Math.max(4, (inner - gap * (seriesCount - 1)) / seriesCount);
+  const yMin = leftAxis.min;
+  const yMax = leftAxis.max === yMin ? yMin + 1 : leftAxis.max;
+
+  ctx.strokeStyle = "#1C2430";
+  ctx.fillStyle = "#7A8596";
+  ctx.font = "11px Inter, sans-serif";
+  ctx.textAlign = "right";
+  for (const tick of leftAxis.ticks) {
+    const y = top + plotH * (1 - (tick - yMin) / (yMax - yMin));
+    ctx.beginPath();
+    ctx.moveTo(left, y);
+    ctx.lineTo(left + plotW, y);
+    ctx.stroke();
+    ctx.fillText(String(tick), left - 6, y + 4);
+  }
+
+  chart.series.forEach((series, seriesIndex) => {
+    ctx.fillStyle = series.id.endsWith("-prev") ? `${series.color}99` : series.color;
+    for (let index = 0; index < categories; index++) {
+      const value = series.values[index];
+      if (value === null || value === undefined || Number.isNaN(value)) continue;
+      const groupX = left + index * groupW + (groupW - inner) / 2;
+      const x = groupX + seriesIndex * (barW + gap);
+      const clamped = Math.max(yMin, Math.min(yMax, value));
+      const y = top + plotH * (1 - (clamped - yMin) / (yMax - yMin));
+      const zeroY = top + plotH * (1 - (Math.max(yMin, Math.min(yMax, 0)) - yMin) / (yMax - yMin));
+      const barTop = Math.min(y, zeroY);
+      const barH = Math.max(1, Math.abs(zeroY - y));
+      ctx.fillRect(x, barTop, barW, barH);
+    }
+  });
+
+  ctx.fillStyle = "#C3CCD8";
+  ctx.textAlign = "center";
+  chart.labels.forEach((label, index) => {
+    if (chart.labels.length > 14 && index % 2 !== 0) return;
+    const x = left + index * groupW + groupW / 2;
+    ctx.fillText(label, x, cssHeight - 12);
+  });
+}
+
 function paintBands(u: uPlot, chart: ReportChartModel): void {
   const ctx = u.ctx;
-  const { left, top, width, height } = u.bbox;
+  const { top, height } = u.bbox;
   ctx.save();
   for (const range of chart.nightRanges ?? []) {
     const x0 = u.valToPos(range.fromIndex, "x", true);
@@ -133,8 +193,6 @@ function paintBands(u: uPlot, chart: ReportChartModel): void {
     ctx.fill();
   }
   ctx.restore();
-  void left;
-  void width;
 }
 
 export const ReportChart: React.FC<{ chart: ReportChartModel }> = ({ chart }) => {
@@ -157,12 +215,13 @@ export const ReportChart: React.FC<{ chart: ReportChartModel }> = ({ chart }) =>
       const cssWidth = Math.max(320, host.clientWidth);
       const cssHeight = Math.max(220, host.clientHeight);
 
-      if (chart.kind === "heatmap" || chart.kind === "timeline" || chart.kind === "scatter") {
+      if (chart.kind === "heatmap" || chart.kind === "timeline" || chart.kind === "scatter" || chart.kind === "bar") {
         const canvas = canvasRef.current;
         if (!canvas) return;
         if (chart.kind === "heatmap") drawHeatmap(canvas, chart);
         if (chart.kind === "timeline") drawTimeline(canvas, chart);
         if (chart.kind === "scatter") drawScatter(canvas, chart);
+        if (chart.kind === "bar") drawBars(canvas, chart);
         return;
       }
 
@@ -215,8 +274,8 @@ export const ReportChart: React.FC<{ chart: ReportChartModel }> = ({ chart }) =>
             label: series.label,
             stroke: series.color,
             width: 2,
+            dash: series.dash ? [8, 6] : undefined,
             scale: series.axis === "right" ? "y2" : "y",
-            paths: chart.kind === "bar" || series.kind === "bar" ? uPlot.paths.bars?.({ size: [0.6, 16] }) : undefined,
             points: { show: false },
           })),
         ],
@@ -240,7 +299,7 @@ export const ReportChart: React.FC<{ chart: ReportChartModel }> = ({ chart }) =>
     return <div className="rpt-empty-chart">No chart until the missing data arrives.</div>;
   }
 
-  const canvasKind = chart.kind === "heatmap" || chart.kind === "timeline" || chart.kind === "scatter";
+  const canvasKind = chart.kind === "heatmap" || chart.kind === "timeline" || chart.kind === "scatter" || chart.kind === "bar";
   return (
     <div className="rpt-chart-host" ref={hostRef}>
       {canvasKind ? <canvas ref={canvasRef} className="rpt-canvas" /> : null}

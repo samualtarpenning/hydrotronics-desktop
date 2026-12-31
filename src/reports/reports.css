@@ -117,6 +117,7 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 14px;
+  overflow: auto;
 }
 
 .rpt-col {
@@ -302,6 +303,7 @@
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+  overflow: auto;
 }
 
 .rpt-kpis {
@@ -569,9 +571,19 @@ td.mut {
   border: 1px solid #3b4657;
 }
 
+.rpt-empty-wrap {
+  flex: 1;
+  min-height: 360px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .rpt-empty {
   padding: 36px 28px;
-  max-width: 720px;
+  max-width: 640px;
+  width: min(640px, 100%);
+  text-align: center;
 }
 
 .rpt-empty h3 {
@@ -579,11 +591,48 @@ td.mut {
   margin-bottom: 8px;
 }
 
+.rpt-empty .will {
+  color: #c3ccd8;
+  font-size: 14px;
+  margin-bottom: 12px;
+}
+
 .rpt-empty .missing {
   color: #c9a35a;
   font-size: 16px;
   font-weight: 650;
   margin-bottom: 8px;
+}
+
+.rpt-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rpt-filter-chips button {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid #2c3542;
+  background: #11161d;
+  color: #c3ccd8;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.rpt-filter-chips button.sel {
+  background: linear-gradient(180deg, #1a2740, #132034);
+  border-color: #2c6bb5;
+  color: #fff;
+}
+
+.exp button:disabled,
+.rpt-side .primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .rpt-heat {

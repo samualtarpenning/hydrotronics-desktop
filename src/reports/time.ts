@@ -1,6 +1,20 @@
+import {
+  formatClock,
+  formatDateTime,
+  formatMonthDayShort,
+  formatZonedTimestamp,
+  parseDateTimeLocalInput,
+  safeTimeZone,
+  toIsoDate,
+} from "../utils/format";
 import { RangeMode, ReportRange } from "./types";
 
+/** Fixture and catalog default. Live reports use the server zone from AppContext. */
 export const DEFAULT_TIMEZONE = "America/Chicago";
+
+export function resolveReportTimeZone(timeZone?: string | null): string {
+  return safeTimeZone(timeZone) ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
 
 export function zonedParts(isoUtc: string, timeZone: string): {
   year: number;
@@ -11,8 +25,9 @@ export function zonedParts(isoUtc: string, timeZone: string): {
   weekday: string;
 } {
   const date = new Date(isoUtc);
+  const zone = resolveReportTimeZone(timeZone);
   const fmt = new Intl.DateTimeFormat("en-US", {
-    timeZone,
+    timeZone: zone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -33,13 +48,12 @@ export function zonedParts(isoUtc: string, timeZone: string): {
 }
 
 export function zonedDateKey(isoUtc: string, timeZone: string): string {
-  const parts = zonedParts(isoUtc, timeZone);
-  return `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+  return toIsoDate(new Date(isoUtc), resolveReportTimeZone(timeZone));
 }
 
 export function formatZonedDate(isoUtc: string, timeZone: string): string {
   return new Date(isoUtc).toLocaleDateString("en-US", {
-    timeZone,
+    timeZone: resolveReportTimeZone(timeZone),
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -47,22 +61,19 @@ export function formatZonedDate(isoUtc: string, timeZone: string): string {
 }
 
 export function formatZonedDateTime(isoUtc: string, timeZone: string): string {
-  return new Date(isoUtc).toLocaleString("en-US", {
-    timeZone,
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  });
+  return formatDateTime(new Date(isoUtc), resolveReportTimeZone(timeZone));
 }
 
 export function formatZonedHour(isoUtc: string, timeZone: string): string {
-  return new Date(isoUtc).toLocaleTimeString("en-US", {
-    timeZone,
-    hour: "numeric",
-    hour12: true,
-  });
+  return formatClock(new Date(isoUtc), false, resolveReportTimeZone(timeZone));
+}
+
+export function formatZonedMonthDay(isoUtc: string, timeZone: string): string {
+  return formatMonthDayShort(new Date(isoUtc), resolveReportTimeZone(timeZone));
+}
+
+export function formatCsvTimestamp(isoUtc: string, timeZone: string): string {
+  return formatZonedTimestamp(new Date(isoUtc), resolveReportTimeZone(timeZone));
 }
 
 function utcFromZoned(
@@ -73,11 +84,8 @@ function utcFromZoned(
   minute: number,
   timeZone: string
 ): Date {
-  const guess = new Date(Date.UTC(year, month - 1, day, hour, minute, 0));
-  const parts = zonedParts(guess.toISOString(), timeZone);
-  const wanted = Date.UTC(year, month - 1, day, hour, minute, 0);
-  const got = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, 0);
-  return new Date(guess.getTime() + (wanted - got));
+  const stamp = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}T${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+  return parseDateTimeLocalInput(stamp, resolveReportTimeZone(timeZone)) ?? new Date(Date.UTC(year, month - 1, day, hour, minute, 0));
 }
 
 export function startOfZonedDay(isoUtc: string, timeZone: string, hour = 0): Date {
@@ -89,14 +97,22 @@ export function addDays(date: Date, days: number): Date {
   return new Date(date.getTime() + days * 86_400_000);
 }
 
-export function photoperiodStart(isoUtc: string, timeZone: string): Date {
-  const parts = zonedParts(isoUtc, timeZone);
-  const startHour = 6;
-  if (parts.hour < startHour) {
-    const previous = addDays(utcFromZoned(parts.year, parts.month, parts.day, startHour, 0, timeZone), -1);
-    return previous;
-  }
-  return utcFromZoned(parts.year, parts.month, parts.day, startHour, 0, timeZone);
+/** Next midnight in the server zone. Uses noon ± 12 h so DST days stay aligned. */
+export function startOfNextZonedDay(isoUtc: string, timeZone: string): Date {
+  const noon = startOfZonedDay(isoUtc, timeZone, 12);
+  return startOfZonedDay(new Date(noon.getTime() + 24 * 3_600_000).toISOString(), timeZone);
+}
+
+export function previousZonedDayStart(isoUtc: string, timeZone: string): Date {
+  const noon = startOfZonedDay(isoUtc, timeZone, 12);
+  return startOfZonedDay(new Date(noon.getTime() - 24 * 3_600_000).toISOString(), timeZone);
+}
+
+export function zonedDayBounds(dayKey: string, timeZone: string): { from: string; to: string } {
+  const [year, month, day] = dayKey.split("-").map(Number);
+  const from = utcFromZoned(year, month, day, 0, 0, timeZone);
+  const to = startOfNextZonedDay(from.toISOString(), timeZone);
+  return { from: from.toISOString(), to: to.toISOString() };
 }
 
 export function buildRange(
@@ -106,49 +122,78 @@ export function buildRange(
   customFrom?: string,
   customTo?: string
 ): ReportRange {
+  const zone = resolveReportTimeZone(timeZone);
   if (mode === "custom" && customFrom && customTo) {
-    const from = new Date(customFrom);
-    const to = new Date(customTo);
+    const from = parseDateTimeLocalInput(customFrom, zone) ?? new Date(customFrom);
+    const to = parseDateTimeLocalInput(customTo, zone) ?? new Date(customTo);
     return {
       mode,
       fromUtc: from.toISOString(),
       toUtc: to.toISOString(),
-      label: `${formatZonedDate(from.toISOString(), timeZone)} – ${formatZonedDate(to.toISOString(), timeZone)}`,
+      label: `${formatZonedDate(from.toISOString(), zone)} – ${formatZonedDate(to.toISOString(), zone)}`,
     };
   }
-  const start = photoperiodStart(anchorUtc, timeZone);
+  const start = startOfZonedDay(anchorUtc, zone);
   if (mode === "week") {
-    const from = addDays(start, -6);
-    const to = addDays(start, 1);
+    let from = start;
+    for (let i = 0; i < 6; i++) from = previousZonedDayStart(from.toISOString(), zone);
+    const to = startOfNextZonedDay(start.toISOString(), zone);
     return {
       mode,
       fromUtc: from.toISOString(),
       toUtc: to.toISOString(),
-      label: `${formatZonedDate(from.toISOString(), timeZone)} – ${formatZonedDate(start.toISOString(), timeZone)} · week`,
+      label: `${formatZonedDate(from.toISOString(), zone)} – ${formatZonedDate(start.toISOString(), zone)} · week`,
     };
   }
-  const to = addDays(start, 1);
+  const to = startOfNextZonedDay(start.toISOString(), zone);
   return {
     mode: "day",
     fromUtc: start.toISOString(),
     toUtc: to.toISOString(),
-    label: `${formatZonedDate(start.toISOString(), timeZone)} · day`,
+    label: `${formatZonedDate(start.toISOString(), zone)} · day`,
   };
 }
 
+export function previousRange(range: ReportRange, timeZone: string): ReportRange {
+  const zone = resolveReportTimeZone(timeZone);
+  if (range.mode === "week") {
+    return buildRange("week", previousZonedDayStart(range.fromUtc, zone).toISOString(), zone);
+  }
+  if (range.mode === "custom") {
+    const span = new Date(range.toUtc).getTime() - new Date(range.fromUtc).getTime();
+    const to = new Date(range.fromUtc);
+    const from = new Date(to.getTime() - span);
+    return {
+      mode: "custom",
+      fromUtc: from.toISOString(),
+      toUtc: to.toISOString(),
+      label: `${formatZonedDate(from.toISOString(), zone)} – ${formatZonedDate(to.toISOString(), zone)}`,
+    };
+  }
+  return buildRange("day", previousZonedDayStart(range.fromUtc, zone).toISOString(), zone);
+}
+
 export function shiftAnchor(anchorUtc: string, mode: RangeMode, direction: -1 | 1, timeZone: string): string {
-  const start = photoperiodStart(anchorUtc, timeZone);
-  const days = mode === "week" ? 7 : 1;
-  return addDays(start, direction * days).toISOString();
+  const zone = resolveReportTimeZone(timeZone);
+  const start = startOfZonedDay(anchorUtc, zone);
+  if (mode === "week") {
+    let cursor = start;
+    for (let i = 0; i < 7; i++) {
+      cursor = direction < 0 ? previousZonedDayStart(cursor.toISOString(), zone) : startOfNextZonedDay(cursor.toISOString(), zone);
+    }
+    return cursor.toISOString();
+  }
+  return (direction < 0 ? previousZonedDayStart(start.toISOString(), zone) : startOfNextZonedDay(start.toISOString(), zone)).toISOString();
 }
 
 export function enumerateDays(fromUtc: string, toUtc: string, timeZone: string): string[] {
+  const zone = resolveReportTimeZone(timeZone);
   const keys: string[] = [];
-  let cursor = photoperiodStart(fromUtc, timeZone);
+  let cursor = startOfZonedDay(fromUtc, zone);
   const end = new Date(toUtc).getTime();
   while (cursor.getTime() < end) {
-    keys.push(zonedDateKey(cursor.toISOString(), timeZone));
-    cursor = addDays(cursor, 1);
+    keys.push(zonedDateKey(cursor.toISOString(), zone));
+    cursor = startOfNextZonedDay(cursor.toISOString(), zone);
   }
   return keys;
 }

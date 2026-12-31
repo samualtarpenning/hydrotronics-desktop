@@ -54,6 +54,14 @@ export function phaseOf(isoUtc: string, runs: ActuatorRun[], timeZone: string): 
   return hour >= 6 && hour < 22 ? "day" : "night";
 }
 
+export function coverageInRange(
+  points: Array<{ timestampUtc: string }>,
+  expectedHours: number
+): number | null {
+  if (expectedHours <= 0) return null;
+  return Math.max(0, Math.min(100, (points.length / expectedHours) * 100));
+}
+
 export function matchesPhase(
   isoUtc: string,
   runs: ActuatorRun[],

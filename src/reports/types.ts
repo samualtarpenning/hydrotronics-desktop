@@ -250,6 +250,10 @@ export interface ReportFilters {
   phase: PhaseFilter;
   metrics: string[];
   comparePrevious: boolean;
+  relays: string[];
+  severities: string[];
+  categories: string[];
+  devices: string[];
 }
 
 export interface KpiTile {
@@ -267,6 +271,7 @@ export interface ChartSeries {
   axis: "left" | "right";
   values: Array<number | null>;
   kind?: "line" | "bar";
+  dash?: boolean;
 }
 
 export interface ChartBand {
@@ -325,7 +330,7 @@ export interface ReportViewModel {
   groupLabel: string;
   availability: AvailabilityKind;
   limitation: string | null;
-  empty: { heading: string; missing: string; detail: string } | null;
+  empty: { heading: string; missing: string; detail: string; willShow: string } | null;
   kpis: KpiTile[];
   chart: ReportChartModel;
   table: ReportTableModel;

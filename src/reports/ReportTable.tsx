@@ -31,7 +31,11 @@ export const ReportTable: React.FC<{ table: ReportTableModel }> = ({ table }) =>
                 <td
                   key={`${safePage}-${index}-${cellIndex}`}
                   className={item.tone ?? ""}
-                  colSpan={row.length === 3 && cellIndex === 2 ? Math.max(1, table.columns.length - 2) : 1}
+                  colSpan={
+                    cellIndex === row.length - 1 && row.length < table.columns.length
+                      ? table.columns.length - row.length + 1
+                      : 1
+                  }
                 >
                   {item.text}
                 </td>

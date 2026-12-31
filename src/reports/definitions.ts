@@ -1,6 +1,8 @@
 import { REPORT_BY_ID } from "./catalog";
+import { WILL_SHOW } from "./filters";
 import {
   alignedPairs,
+  coverageInRange,
   coveragePct,
   cycleCount,
   dewPointC,
@@ -30,7 +32,18 @@ import {
   tempFNumber,
 } from "./display";
 import { metricInstalled, seriesHasPoints } from "./reportsClient";
-import { enumerateDays, formatZonedDate, formatZonedDateTime, formatZonedHour, hoursBetween, zonedDateKey, zonedParts } from "./time";
+import {
+  enumerateDays,
+  formatCsvTimestamp,
+  formatZonedDate,
+  formatZonedDateTime,
+  formatZonedHour,
+  hoursBetween,
+  previousRange,
+  zonedDateKey,
+  zonedDayBounds,
+  zonedParts,
+} from "./time";
 import {
   AvailabilityKind,
   HistorySample,
@@ -114,7 +127,24 @@ function emptyState(id: ReportId, bundle: ReportBundle): ReportViewModel["empty"
     heading: "Needs data",
     missing: entry.missing ?? "Required data is not available yet",
     detail: `${entry.title} will fill in automatically when the API returns that data. No placeholder readings are shown.`,
+    willShow: WILL_SHOW[id],
   };
+}
+
+function selectedRelays(filters: ReportFilters) {
+  const wanted = filters.relays.length ? filters.relays : RELAYS.map((relay) => relay.kind);
+  return RELAYS.filter((relay) => wanted.includes(relay.kind));
+}
+
+function alertMatches(alert: { severity: string; category: string }, filters: ReportFilters): boolean {
+  if (filters.severities.length && !filters.severities.includes(alert.severity)) return false;
+  if (filters.categories.length && !filters.categories.includes(alert.category)) return false;
+  return true;
+}
+
+function deviceMatches(device: { id: string; name: string; role: string }, filters: ReportFilters): boolean {
+  if (!filters.devices.length) return true;
+  return filters.devices.includes(device.id) || filters.devices.includes(device.role) || filters.devices.includes(device.name);
 }
 
 function pointsInRange(points: HistorySample[], range: ReportRange, filters: ReportFilters, bundle: ReportBundle): HistorySample[] {
@@ -210,11 +240,13 @@ function buildR01(bundle: ReportBundle, range: ReportRange, filters: ReportFilte
       : ((inRangePct(hum.day, dayBandH.low, dayBandH.high) ?? 0) * hum.day.length +
           (inRangePct(hum.night, nightBandH.low, nightBandH.high) ?? 0) * hum.night.length) /
         Math.max(1, hum.points.length);
-  const coverage = coveragePct(bundle.history.temperature, expectedHourCount(range.fromUtc, range.toUtc));
+  const coverage = coverageInRange(temp.points, expectedHourCount(range.fromUtc, range.toUtc));
   const alarms = bundle.alerts.filter((alert) => {
     const t = new Date(alert.createdAtUtc).getTime();
     return t >= new Date(range.fromUtc).getTime() && t < new Date(range.toUtc).getTime();
   });
+  const showTemp = filters.metrics.length === 0 || filters.metrics.includes("temperature");
+  const showHum = filters.metrics.length === 0 || filters.metrics.includes("humidity");
   const chartPoints = pointsInRange(seriesPoints(bundle.history.temperature), range, filters, bundle);
   const humByTime = new Map(seriesPoints(bundle.history.humidity).map((point) => [point.timestampUtc, sampleValue(point)]));
   const labels = hourlyLabels(chartPoints, bundle.timezone);
@@ -295,8 +327,8 @@ function buildR01(bundle: ReportBundle, range: ReportRange, filters: ReportFilte
       "Air temp and humidity · hourly means",
       labels,
       [
-        { id: "temp", label: "Air temp °F (left)", color: "#FF9F0A", axis: "left", values: tempF },
-        { id: "hum", label: "Humidity % (right)", color: "#5AC8FA", axis: "right", values: humVals },
+        ...(showTemp ? [{ id: "temp", label: "Air temp °F (left)", color: "#FF9F0A", axis: "left" as const, values: tempF }] : []),
+        ...(showHum ? [{ id: "hum", label: "Humidity % (right)", color: "#5AC8FA", axis: "right" as const, values: humVals }] : []),
       ],
       { min: 55, max: 90, ticks: [55, 60, 65, 70, 75, 80, 85, 90], unit: "°F" },
       { min: 10, max: 90, ticks: [10, 20, 30, 40, 50, 60, 70, 80, 90], unit: "%", humidity: true },
@@ -326,13 +358,13 @@ function buildR01(bundle: ReportBundle, range: ReportRange, filters: ReportFilte
       columns: ["Phase", "Hours", "Temp min", "Temp mean", "Temp max", "Temp in range", "RH min", "RH mean", "RH max", "RH in range", "VPD mean"],
       rows: tableRows,
     },
-    csvHeaders: ["timestampUtc", "airTempC", "airTempF", "humidityPct", "vpdKpa", "phase"],
+    csvHeaders: ["timestamp", "airTempC", "airTempF", "humidityPct", "vpdKpa", "phase"],
     csvRows: chartPoints.map((point) => {
       const t = sampleValue(point);
       const h = humByTime.get(point.timestampUtc) ?? null;
       const v = seriesPoints(bundle.history.vpd).find((row) => row.timestampUtc === point.timestampUtc);
       return [
-        point.timestampUtc,
+        formatCsvTimestamp(point.timestampUtc, bundle.timezone),
         t === null ? "" : t.toFixed(2),
         t === null ? "" : (tempFNumber(t) ?? 0).toFixed(2),
         h === null || h === undefined ? "" : h.toFixed(2),
@@ -643,12 +675,8 @@ function buildR06(bundle: ReportBundle, range: ReportRange): ReportViewModel {
   };
 }
 
-function dayBounds(day: string, timeZone: string, range: ReportRange): { from: string; to: string } {
-  const days = enumerateDays(range.fromUtc, range.toUtc, timeZone);
-  const index = days.indexOf(day);
-  const from = new Date(new Date(range.fromUtc).getTime() + Math.max(0, index) * 86_400_000).toISOString();
-  const to = new Date(new Date(from).getTime() + 86_400_000).toISOString();
-  return { from, to };
+function dayBounds(day: string, timeZone: string, _range?: ReportRange): { from: string; to: string } {
+  return zonedDayBounds(day, timeZone);
 }
 
 function buildR07(bundle: ReportBundle, range: ReportRange): ReportViewModel {
@@ -761,8 +789,12 @@ function relayDayRows(bundle: ReportBundle, range: ReportRange) {
   });
 }
 
-function buildR11(bundle: ReportBundle, range: ReportRange): ReportViewModel {
-  const rows = relayDayRows(bundle, range);
+function buildR11(bundle: ReportBundle, range: ReportRange, filters: ReportFilters): ReportViewModel {
+  const relays = selectedRelays(filters);
+  const rows = relayDayRows(bundle, range).map((row) => ({
+    day: row.day,
+    hours: relays.map((relay) => row.hours[RELAYS.findIndex((item) => item.kind === relay.kind)]),
+  }));
   return {
     id: "R11",
     title: REPORT_BY_ID.R11.title,
@@ -770,13 +802,13 @@ function buildR11(bundle: ReportBundle, range: ReportRange): ReportViewModel {
     availability: "available",
     limitation: null,
     empty: null,
-    kpis: RELAYS.map((relay, index) =>
+    kpis: relays.map((relay, index) =>
       kpi(relay.label, formatHours(mean(rows.map((row) => row.hours[index]))), "Mean hours on / day")
     ),
     chart: barChart(
       "Hours on per relay per day",
       rows.map((row) => row.day.slice(5)),
-      RELAYS.map((relay, index) => ({
+      relays.map((relay, index) => ({
         id: relay.kind,
         label: relay.label,
         color: relay.color,
@@ -787,18 +819,23 @@ function buildR11(bundle: ReportBundle, range: ReportRange): ReportViewModel {
     ),
     table: {
       title: "Runtime",
-      columns: ["Day", "Lights h", "Pump h", "Fan h", "Exhaust h"],
+      columns: ["Day", ...relays.map((relay) => `${relay.label} h`)],
       rows: rows.map((row) => [cell(row.day), ...row.hours.map((value) => cell(value.toFixed(2)))]),
     },
-    csvHeaders: ["day", "lightsH", "pumpH", "fanH", "exhaustH"],
+    csvHeaders: ["day", ...relays.map((relay) => `${relay.kind}H`)],
     csvRows: rows.map((row) => [row.day, ...row.hours.map((value) => value.toFixed(3))]),
     defaultMode: "week",
   };
 }
 
-function buildR12(bundle: ReportBundle, range: ReportRange): ReportViewModel {
-  const rows = relayDayRows(bundle, range);
-  const totals = RELAYS.map((_, index) => rows.reduce((sum, row) => sum + row.cycles[index], 0));
+function buildR12(bundle: ReportBundle, range: ReportRange, filters: ReportFilters): ReportViewModel {
+  const relays = selectedRelays(filters);
+  const raw = relayDayRows(bundle, range);
+  const rows = raw.map((row) => ({
+    day: row.day,
+    cycles: relays.map((relay) => row.cycles[RELAYS.findIndex((item) => item.kind === relay.kind)]),
+  }));
+  const totals = relays.map((_, index) => rows.reduce((sum, row) => sum + row.cycles[index], 0));
   return {
     id: "R12",
     title: REPORT_BY_ID.R12.title,
@@ -806,11 +843,11 @@ function buildR12(bundle: ReportBundle, range: ReportRange): ReportViewModel {
     availability: "available",
     limitation: null,
     empty: null,
-    kpis: RELAYS.map((relay, index) => kpi(relay.label, String(totals[index]), "On transitions in range")),
+    kpis: relays.map((relay, index) => kpi(relay.label, String(totals[index]), "On transitions in range")),
     chart: barChart(
       "Relay switching cycles per day",
       rows.map((row) => row.day.slice(5)),
-      RELAYS.map((relay, index) => ({
+      relays.map((relay, index) => ({
         id: relay.kind,
         label: relay.label,
         color: relay.color,
@@ -822,13 +859,13 @@ function buildR12(bundle: ReportBundle, range: ReportRange): ReportViewModel {
     table: {
       title: "Cycles",
       columns: ["Relay", "Total cycles", "Cycles per day"],
-      rows: RELAYS.map((relay, index) => [
+      rows: relays.map((relay, index) => [
         cell(relay.label),
         cell(String(totals[index])),
         cell(rows.length ? (totals[index] / rows.length).toFixed(2) : "0"),
       ]),
     },
-    csvHeaders: ["day", "lights", "pump", "fan", "exhaust"],
+    csvHeaders: ["day", ...relays.map((relay) => relay.kind)],
     csvRows: rows.map((row) => [row.day, ...row.cycles.map(String)]),
     defaultMode: "week",
   };
@@ -887,11 +924,12 @@ function buildR13(bundle: ReportBundle, range: ReportRange): ReportViewModel {
   };
 }
 
-function buildR14(bundle: ReportBundle, range: ReportRange): ReportViewModel {
+function buildR14(bundle: ReportBundle, range: ReportRange, filters: ReportFilters): ReportViewModel {
+  const relays = selectedRelays(filters);
   const from = new Date(range.fromUtc).getTime();
   const to = new Date(range.toUtc).getTime();
   const span = Math.max(1, to - from);
-  const lanes = RELAYS.map((relay) => ({
+  const lanes = relays.map((relay) => ({
     label: relay.label,
     segments: bundle.runs
       .filter((run) => {
@@ -911,7 +949,11 @@ function buildR14(bundle: ReportBundle, range: ReportRange): ReportViewModel {
       .filter((segment) => segment.end > segment.start),
   }));
   const tableRuns = bundle.runs
-    .filter((run) => new Date(run.toUtc).getTime() > from && new Date(run.onFromUtc).getTime() < to)
+    .filter((run) => {
+      const kind = run.actuatorKind.toLowerCase();
+      const relayOk = relays.some((relay) => kind === relay.kind || (relay.kind === "lights" && kind === "light"));
+      return relayOk && new Date(run.toUtc).getTime() > from && new Date(run.onFromUtc).getTime() < to;
+    })
     .slice(0, 40);
   return {
     id: "R14",
@@ -920,14 +962,14 @@ function buildR14(bundle: ReportBundle, range: ReportRange): ReportViewModel {
     availability: "available",
     limitation: REPORT_BY_ID.R14.limitation,
     empty: null,
-    kpis: RELAYS.map((relay) => kpi(relay.label, formatHours(runtimeHours(bundle.runs, range.fromUtc, range.toUtc, relay.kind)), "On time in range")),
+    kpis: relays.map((relay) => kpi(relay.label, formatHours(runtimeHours(bundle.runs, range.fromUtc, range.toUtc, relay.kind)), "On time in range")),
     chart: {
       kind: "timeline",
       title: "Relay on intervals",
       labels: [],
       series: [],
       lanes,
-      legend: RELAYS.map((relay) => ({ label: relay.label, color: relay.color, kind: "line" })),
+      legend: relays.map((relay) => ({ label: relay.label, color: relay.color, kind: "line" })),
     },
     table: {
       title: "On intervals",
@@ -962,9 +1004,10 @@ function mismatchAlerts(bundle: ReportBundle, range: ReportRange) {
   });
 }
 
-function buildR16(bundle: ReportBundle, range: ReportRange): ReportViewModel {
+function buildR16(bundle: ReportBundle, range: ReportRange, filters: ReportFilters): ReportViewModel {
+  const relays = selectedRelays(filters);
   const mismatches = mismatchAlerts(bundle, range);
-  const rows = RELAYS.map((relay) => {
+  const rows = relays.map((relay) => {
     const commands = bundle.commands.filter((item) => item.actuatorKind.toLowerCase().includes(relay.kind === "lights" ? "light" : relay.kind));
     const failedAlerts = bundle.alerts.filter((alert) => {
       const text = `${alert.title} ${alert.message}`.toLowerCase();
@@ -1008,10 +1051,11 @@ function buildR16(bundle: ReportBundle, range: ReportRange): ReportViewModel {
   };
 }
 
-function alertsInRange(bundle: ReportBundle, range: ReportRange) {
+function alertsInRange(bundle: ReportBundle, range: ReportRange, filters?: ReportFilters) {
   return bundle.alerts.filter((alert) => {
     const t = new Date(alert.createdAtUtc).getTime();
-    return t >= new Date(range.fromUtc).getTime() && t < new Date(range.toUtc).getTime();
+    if (t < new Date(range.fromUtc).getTime() || t >= new Date(range.toUtc).getTime()) return false;
+    return filters ? alertMatches(alert, filters) : true;
   });
 }
 
@@ -1020,8 +1064,8 @@ function ackMinutes(alert: { createdAtUtc: string; acknowledgedAtUtc: string | n
   return (new Date(alert.acknowledgedAtUtc).getTime() - new Date(alert.createdAtUtc).getTime()) / 60_000;
 }
 
-function buildR18(bundle: ReportBundle, range: ReportRange): ReportViewModel {
-  const rows = alertsInRange(bundle, range);
+function buildR18(bundle: ReportBundle, range: ReportRange, filters: ReportFilters): ReportViewModel {
+  const rows = alertsInRange(bundle, range, filters);
   const acked = rows.map(ackMinutes).filter((value): value is number => value !== null);
   return {
     id: "R18",
@@ -1069,10 +1113,10 @@ function buildR18(bundle: ReportBundle, range: ReportRange): ReportViewModel {
   };
 }
 
-function buildR19(bundle: ReportBundle, range: ReportRange): ReportViewModel {
-  const rows = alertsInRange(bundle, range);
-  const categories = ["crop", "sensorFault", "device", "actuator", "interlock", "maintenance"];
-  const severities = ["critical", "warning", "sensorFault", "maintenance", "info"];
+function buildR19(bundle: ReportBundle, range: ReportRange, filters: ReportFilters): ReportViewModel {
+  const rows = alertsInRange(bundle, range, filters);
+  const categories = (filters.categories.length ? filters.categories : ["crop", "sensorFault", "device", "actuator", "interlock", "maintenance"]);
+  const severities = filters.severities.length ? filters.severities : ["critical", "warning", "sensorFault", "maintenance", "info"];
   const counts = categories.map((category) => {
     const subset = rows.filter((row) => row.category === category);
     return {
@@ -1090,9 +1134,9 @@ function buildR19(bundle: ReportBundle, range: ReportRange): ReportViewModel {
     empty: null,
     kpis: [
       kpi("Total", String(rows.length), range.label),
-      kpi("Crop", String(counts[0].total), "Category"),
-      kpi("Device", String(counts[2].total), "Category"),
-      kpi("Actuator", String(counts[3].total), "Category"),
+      kpi("Crop", String(counts.find((row) => row.category === "crop")?.total ?? 0), "Category"),
+      kpi("Device", String(counts.find((row) => row.category === "device")?.total ?? 0), "Category"),
+      kpi("Actuator", String(counts.find((row) => row.category === "actuator")?.total ?? 0), "Category"),
     ],
     chart: barChart(
       "Alarms by category",
@@ -1102,7 +1146,7 @@ function buildR19(bundle: ReportBundle, range: ReportRange): ReportViewModel {
     ),
     table: {
       title: "Category × severity",
-      columns: ["Category", "Critical", "Warning", "Sensor fault", "Maintenance", "Info", "Total"],
+      columns: ["Category", ...severities, "Total"],
       rows: counts.map((row) => [cell(row.category), ...row.values.map((value) => cell(String(value))), cell(String(row.total))]),
     },
     csvHeaders: ["category", ...severities, "total"],
@@ -1111,8 +1155,8 @@ function buildR19(bundle: ReportBundle, range: ReportRange): ReportViewModel {
   };
 }
 
-function buildR20(bundle: ReportBundle, range: ReportRange): ReportViewModel {
-  const rows = alertsInRange(bundle, range);
+function buildR20(bundle: ReportBundle, range: ReportRange, filters: ReportFilters): ReportViewModel {
+  const rows = alertsInRange(bundle, range, filters);
   const acked = rows
     .map((row) => ({ row, minutes: ackMinutes(row) }))
     .filter((item): item is { row: (typeof rows)[number]; minutes: number } => item.minutes !== null);
@@ -1159,14 +1203,15 @@ function offlineAlerts(bundle: ReportBundle) {
   });
 }
 
-function buildR21(bundle: ReportBundle, range: ReportRange): ReportViewModel {
+function buildR21(bundle: ReportBundle, range: ReportRange, filters: ReportFilters): ReportViewModel {
   const days = enumerateDays(range.fromUtc, range.toUtc, bundle.timezone);
-  const devices = bundle.devices.length
+  const inventory = bundle.devices.length
     ? bundle.devices
     : [
         { id: "sensors", nodeId: "sensors", name: "Garden sensors", role: "sensor", online: true, lastSeenUtc: null, wifiSignalDbm: null },
         { id: "relays", nodeId: "relays", name: "Garden relays", role: "relay", online: true, lastSeenUtc: null, wifiSignalDbm: null },
       ];
+  const devices = inventory.filter((device) => deviceMatches(device, filters));
   const gaps = offlineAlerts(bundle).filter((alert) => {
     const t = new Date(alert.createdAtUtc).getTime();
     return t >= new Date(range.fromUtc).getTime() && t < new Date(range.toUtc).getTime();
@@ -1229,10 +1274,12 @@ function buildR21(bundle: ReportBundle, range: ReportRange): ReportViewModel {
   };
 }
 
-function buildR23(bundle: ReportBundle, range: ReportRange): ReportViewModel {
+function buildR23(bundle: ReportBundle, range: ReportRange, filters: ReportFilters): ReportViewModel {
   const rows = bundle.restarts.filter((item) => {
     const t = new Date(item.occurredUtc).getTime();
-    return t >= new Date(range.fromUtc).getTime() && t < new Date(range.toUtc).getTime();
+    if (t < new Date(range.fromUtc).getTime() || t >= new Date(range.toUtc).getTime()) return false;
+    if (!filters.devices.length) return true;
+    return filters.devices.some((device) => item.component.toLowerCase().includes(device.toLowerCase()) || device.toLowerCase().includes(item.component.toLowerCase()));
   });
   const components = [...new Set(rows.map((row) => row.component))];
   return {
@@ -2015,14 +2062,60 @@ function filledReport(
   };
 }
 
-export function buildReportView(
-  id: ReportId,
-  bundle: ReportBundle,
-  range: ReportRange,
-  filters: ReportFilters
-): ReportViewModel {
-  const availability = liveAvailability(id, bundle);
-  if (availability === "needs-data") return buildNeedsDataReport(id, bundle, range);
+function localizeCsv(view: ReportViewModel, timeZone: string): ReportViewModel {
+  const iso = /^\d{4}-\d{2}-\d{2}T/;
+  return {
+    ...view,
+    csvHeaders: view.csvHeaders.map((header) => header.replace(/Utc$/, "")),
+    csvRows: view.csvRows.map((row) =>
+      row.map((value) => (iso.test(value) ? formatCsvTimestamp(value, timeZone) : value))
+    ),
+  };
+}
+
+function alignValues(values: Array<number | null>, length: number): Array<number | null> {
+  if (values.length === length) return values;
+  if (values.length > length) return values.slice(values.length - length);
+  return [...Array.from({ length: length - values.length }, () => null), ...values];
+}
+
+function applyComparison(current: ReportViewModel, previous: ReportViewModel): ReportViewModel {
+  const length = Math.max(current.chart.labels.length, ...current.chart.series.map((series) => series.values.length), 0);
+  const series = [...current.chart.series];
+  const legend = [...current.chart.legend];
+  if (current.chart.kind === "line" || current.chart.kind === "bar") {
+    for (const item of previous.chart.series) {
+      series.push({
+        ...item,
+        id: `${item.id}-prev`,
+        label: `${item.label} · previous`,
+        values: alignValues(item.values, length || item.values.length),
+        dash: current.chart.kind === "line",
+      });
+      legend.push({ label: `${item.label} · previous`, color: item.color, kind: "line" });
+    }
+  }
+  const rows = current.table.rows.map((row, index) => {
+    const prev = previous.table.rows[index];
+    const currentNum = Number(String(row[1]?.text ?? "").replace(/[^\d.-]/g, ""));
+    const prevNum = Number(String(prev?.[1]?.text ?? "").replace(/[^\d.-]/g, ""));
+    const delta =
+      Number.isFinite(currentNum) && Number.isFinite(prevNum) ? (currentNum - prevNum).toFixed(1) : "—";
+    if (row.length < current.table.columns.length) return row;
+    return [...row, cell(delta, delta === "—" ? "mut" : undefined)];
+  });
+  return {
+    ...current,
+    chart: { ...current.chart, series, legend },
+    table: {
+      ...current.table,
+      columns: [...current.table.columns, "vs previous"],
+      rows,
+    },
+  };
+}
+
+function buildAvailableView(id: ReportId, bundle: ReportBundle, range: ReportRange, filters: ReportFilters): ReportViewModel {
   switch (id) {
     case "R01":
       return buildR01(bundle, range, filters);
@@ -2041,25 +2134,25 @@ export function buildReportView(
     case "R09":
       return buildAirQualityTrend(bundle, range);
     case "R11":
-      return buildR11(bundle, range);
+      return buildR11(bundle, range, filters);
     case "R12":
-      return buildR12(bundle, range);
+      return buildR12(bundle, range, filters);
     case "R13":
       return buildR13(bundle, range);
     case "R14":
-      return buildR14(bundle, range);
+      return buildR14(bundle, range, filters);
     case "R16":
-      return buildR16(bundle, range);
+      return buildR16(bundle, range, filters);
     case "R18":
-      return buildR18(bundle, range);
+      return buildR18(bundle, range, filters);
     case "R19":
-      return buildR19(bundle, range);
+      return buildR19(bundle, range, filters);
     case "R20":
-      return buildR20(bundle, range);
+      return buildR20(bundle, range, filters);
     case "R21":
-      return buildR21(bundle, range);
+      return buildR21(bundle, range, filters);
     case "R23":
-      return buildR23(bundle, range);
+      return buildR23(bundle, range, filters);
     case "R30":
       return buildR30(bundle, range);
     case "R31":
@@ -2077,4 +2170,24 @@ export function buildReportView(
     default:
       return buildNeedsDataReport(id, bundle, range);
   }
+}
+
+export function buildReportView(
+  id: ReportId,
+  bundle: ReportBundle,
+  range: ReportRange,
+  filters: ReportFilters,
+  previousBundle?: ReportBundle | null
+): ReportViewModel {
+  const availability = liveAvailability(id, bundle);
+  if (availability === "needs-data") return buildNeedsDataReport(id, bundle, range);
+  const current = localizeCsv(buildAvailableView(id, bundle, range, filters), bundle.timezone);
+  if (!filters.comparePrevious) return current;
+  const prevRange = previousRange(range, bundle.timezone);
+  const previous = localizeCsv(
+    buildAvailableView(id, previousBundle ?? bundle, prevRange, { ...filters, comparePrevious: false }),
+    bundle.timezone
+  );
+  if (previous.empty) return current;
+  return applyComparison(current, previous);
 }
