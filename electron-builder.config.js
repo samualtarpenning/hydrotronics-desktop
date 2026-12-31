@@ -11,7 +11,7 @@ for (const name of [".env", ".env.local"]) {
 
 module.exports = {
   appId: "com.hydrotronics.desktop",
-  productName: "Hydrotronics Desktop",
+  productName: "Hydrotronics",
   directories: {
     output: "release",
   },

@@ -99,7 +99,7 @@ function createWindow(): void {
     minWidth: 1024,
     minHeight: 680,
     backgroundColor: "#0A0D12",
-    title: "Hydrotronics Desktop",
+    title: "Hydrotronics",
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),

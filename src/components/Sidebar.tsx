@@ -62,7 +62,13 @@ function alarmBadgeLabel(count: number): string {
 }
 
 export const Sidebar: React.FC = () => {
-  const { screen, setScreen, activeUnackCount, availableUpdateCount, universalServerVersion } = useApp();
+  const {
+    screen,
+    setScreen,
+    activeUnackCount,
+    availableUpdateCount,
+    universalServerVersion,
+  } = useApp();
 
   return (
     <aside className="sidebar">
@@ -94,7 +100,9 @@ export const Sidebar: React.FC = () => {
                   <Icon size={18} color={active ? "#60A5FA" : "currentColor"} />
                   <span className="nav-item-label">{item.label}</span>
                   {item.id === "alarms" && activeUnackCount > 0 && (
-                    <span className="nav-alarm-badge num">{alarmBadgeLabel(activeUnackCount)}</span>
+                    <span className="nav-alarm-badge num">
+                      {alarmBadgeLabel(activeUnackCount)}
+                    </span>
                   )}
                   {item.id === "updates" && availableUpdateCount > 0 && (
                     <span
@@ -111,7 +119,9 @@ export const Sidebar: React.FC = () => {
         ))}
       </nav>
 
-      <div className="sidebar-footnote">Hydrotronics Desktop · {formatUniversalVersion(universalServerVersion)}</div>
+      <div className="sidebar-footnote">
+        Hydrotronics · {formatUniversalVersion(universalServerVersion)}
+      </div>
     </aside>
   );
 };
