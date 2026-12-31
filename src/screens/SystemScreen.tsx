@@ -242,8 +242,9 @@ export const SystemScreen: React.FC = () => {
     typeof settings.timers?.servicePort === "number" ? settings.timers.servicePort : 8081;
 
   const phCal = calibrations.find((c) => /pH/i.test(c.sensor));
-  const phPill = phCalibrationPill(phCal?.status);
   const phValue = readings.ph;
+  const phFault = phCal?.status !== "not_installed" && (phValue == null || !Number.isFinite(phValue));
+  const phPill = phFault ? { label: "FAULT", tone: "none" as const } : phCalibrationPill(phCal?.status);
 
   const sortedActuators = [...actuators].sort((a, b) => a.relayIndex - b.relayIndex);
 
@@ -563,7 +564,7 @@ export const SystemScreen: React.FC = () => {
               <div className="sys-device-sub">
                 Live{" "}
                 <strong className="num">
-                  {phValue != null ? `${phValue.toFixed(2)} pH` : "—"}
+                  {phFault ? "Fault" : phValue != null ? `${phValue.toFixed(2)} pH` : "—"}
                 </strong>
                 {phCal?.lastCalibratedAtUtc
                   ? ` · calibrated ${formatMonthDay(phCal.lastCalibratedAtUtc, timezone)}`

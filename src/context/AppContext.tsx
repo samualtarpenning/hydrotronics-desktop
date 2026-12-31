@@ -41,9 +41,14 @@ import {
   DEMO_NOW_CONTROLS,
   DEMO_NOW_PENDING,
   DEMO_NOW_TIMEOUT,
+  DEMO_NOW_REFRESH,
   DEMO_NOW_TIMERS,
   DEMO_NOW_VIDEO,
   DEMO_PENDING_ACTUATORS,
+  DEMO_REFRESH_ACTUATORS,
+  DEMO_REFRESH_ALERTS,
+  DEMO_REFRESH_METRICS,
+  DEMO_REFRESH_READINGS,
   DEMO_TIMEOUT_ACTUATORS,
   DEMO_READINGS,
   DEMO_SETPOINTS,
@@ -233,6 +238,7 @@ function parseInitialParams(): {
   relayShot: "pending" | "timeout" | null;
   updatesShot: DemoUpdatesShot;
   focusTarget: string | null;
+  refreshShot: boolean;
 } {
   const params = new URLSearchParams(window.location.search);
   const demo = params.get("demo") === "1";
@@ -285,6 +291,7 @@ function parseInitialParams(): {
     focusTarget: params.get("target"),
     relayShot:
       params.get("pending") === "1" ? "pending" : params.get("timeout") === "1" ? "timeout" : null,
+    refreshShot: demo && (params.get("shot") === "refresh" || params.get("shot") === "perf"),
   };
 }
 
@@ -301,6 +308,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const demoShot = demoMode && init.screen === "controls";
   const demoTimers = demoMode && init.screen === "timers" ? demoTimersForShot(init.timersShot) : null;
   const demoRelayShot = demoMode ? init.relayShot : null;
+  const refreshShot = demoMode && init.refreshShot;
 
   const [screen, setScreen] = useState<ScreenId>(init.screen);
   const [videoSubTab, setVideoSubTab] = useState<"live" | "timelapse">(init.videoSubTab);
@@ -327,7 +335,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     demoMode ? (demoShot ? [42, 48, 51, 47, 53, 49, 50, 50] : DEMO_LATENCY_HISTORY) : []
   );
   const [lastClockSyncAt, setLastClockSyncAt] = useState<Date | null>(
-    demoMode ? (demoShot ? DEMO_NOW_CONTROLS : DEMO_NOW_TIMERS) : null
+    demoMode ? (demoShot ? DEMO_NOW_CONTROLS : refreshShot ? DEMO_NOW_REFRESH : DEMO_NOW_TIMERS) : null
   );
 
   const [lastHttpStatus, setLastHttpStatus] = useState<number | null>(
@@ -372,23 +380,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         : demoShot
           ? { ...DEMO_SYSTEM_STATUS, version: "4.5.1", serverVersion: "4.5.1" }
-          : DEMO_SYSTEM_STATUS
+          : refreshShot
+            ? {
+                ...DEMO_SYSTEM_STATUS,
+                version: "4.6.5",
+                serverVersion: "4.6.5",
+                cpuTempC: 48,
+                activeAlertCount: 1,
+                serverStartedUtc: "2026-12-26T21:24:00Z",
+                uptimeSeconds: 4 * 86400 + 18 * 3600 + 41 * 60,
+                lastSensorReadingUtc: "2026-12-31T22:04:48Z",
+                hostMetricsCollectedUtc: "2026-12-31T22:04:50Z",
+                devices: (DEMO_SYSTEM_STATUS.devices ?? []).map((device) => ({
+                  ...device,
+                  lastSeenUtc: "2026-12-31T22:04:50Z",
+                })),
+              }
+            : DEMO_SYSTEM_STATUS
       : { version: "", serverTimeUtc: new Date().toISOString() }
   );
   const [systemTime, setSystemTime] = useState<SystemTimeDto | null>(
-    demoMode ? DEMO_SYSTEM_TIME : null
+    demoMode
+      ? refreshShot
+        ? { ...DEMO_SYSTEM_TIME, utcNow: DEMO_NOW_REFRESH.toISOString(), localNow: "2026-12-31T16:05:00-06:00" }
+        : DEMO_SYSTEM_TIME
+      : null
   );
   const [readings, setReadings] = useState<CurrentReadingsDto>(
-    demoMode ? DEMO_READINGS : {}
+    demoMode ? (refreshShot ? DEMO_REFRESH_READINGS : DEMO_READINGS) : {}
   );
-  const [dashboardMetrics, setDashboardMetrics] = useState<DashboardMetricDto[]>([]);
+  const [dashboardMetrics, setDashboardMetrics] = useState<DashboardMetricDto[]>(
+    refreshShot ? DEMO_REFRESH_METRICS : []
+  );
   const [actuators, setActuators] = useState<ActuatorDto[]>(
     demoMode
       ? demoRelayShot === "pending"
         ? DEMO_PENDING_ACTUATORS
         : demoRelayShot === "timeout"
           ? DEMO_TIMEOUT_ACTUATORS
-          : (demoTimers?.actuators ?? DEMO_ACTUATORS)
+          : refreshShot
+            ? DEMO_REFRESH_ACTUATORS
+            : (demoTimers?.actuators ?? DEMO_ACTUATORS)
       : []
   );
   const [relayCommands, setRelayCommands] = useState<RelayCommandMap>(() => {
@@ -470,7 +502,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     demoMode ? DEMO_STILLS : []
   );
   const [alerts, setAlerts] = useState<AlertDto[]>(
-    demoMode ? (demoShot ? DEMO_SHOT_ALERTS : DEMO_ALERTS) : []
+    demoMode ? (refreshShot ? DEMO_REFRESH_ALERTS : demoShot ? DEMO_SHOT_ALERTS : DEMO_ALERTS) : []
   );
   const [settings, setSettings] = useState<SettingsMap>(demoMode ? DEMO_SETTINGS : {});
   const [setpoints, setSetpoints] = useState<ProfileSetpointDto[]>(
@@ -576,7 +608,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? DEMO_NOW_TIMEOUT
           : demoShot
             ? DEMO_NOW_CONTROLS
-            : DEMO_NOW_TIMERS;
+            : refreshShot
+              ? DEMO_NOW_REFRESH
+              : DEMO_NOW_TIMERS;
   const [serverClock, setServerClock] = useState<Date>(demoMode ? demoClock : new Date());
 
   useEffect(() => {
@@ -596,7 +630,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 ? DEMO_NOW_TIMEOUT
                 : demoShot
                   ? DEMO_NOW_CONTROLS
-                  : DEMO_NOW_TIMERS
+                  : refreshShot
+                    ? DEMO_NOW_REFRESH
+                    : DEMO_NOW_TIMERS
       );
       return;
     }
@@ -605,7 +641,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setServerClock(new Date(clockAnchorRef.current.serverMs + elapsed));
     }, 1000);
     return () => window.clearInterval(id);
-  }, [demoMode, screen, demoShot, demoRelayShot]);
+  }, [demoMode, screen, demoShot, demoRelayShot, refreshShot]);
 
   const syncClock = (isoUtc: string | undefined) => {
     if (!isoUtc || demoMode) return;

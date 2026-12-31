@@ -7,6 +7,7 @@ import {
   CurrentReadingsDto,
   DashboardResponse,
   DeviceKind,
+  ActuatorRunDto,
   HistoryPointDto,
   ProfileSetpointDto,
   SettingsMap,
@@ -42,6 +43,7 @@ import {
   normalizeCameraStill,
   normalizeCameraStills,
   normalizeDashboard,
+  normalizeActuatorRuns,
   normalizeHistoryPoints,
   normalizeSetpoints,
   normalizeSystemStatus,
@@ -201,19 +203,42 @@ export class HydrotronicsApiClient {
     );
   }
 
-  getHistory(metric: string, hours = 24): Promise<HistoryPointDto[]> {
-    const to = new Date();
-    const from = new Date(to.getTime() - hours * 3_600_000);
+  getHistory(
+    metric: string,
+    hours = 24,
+    query?: {
+      from?: Date;
+      to?: Date;
+      bucket?: string;
+      range?: string;
+    }
+  ): Promise<HistoryPointDto[]> {
+    const to = query?.to ?? new Date();
+    const from = query?.from ?? new Date(to.getTime() - hours * 3_600_000);
     const qs = new URLSearchParams({
       metric: backendMetricName(metric),
       hours: String(hours),
       from: from.toISOString(),
       to: to.toISOString(),
-      bucket: "hour",
+      bucket: query?.bucket ?? "hour",
     });
-    if (hours === 24) qs.set("range", "24h");
-    if (hours === 168) qs.set("range", "7d");
+    if (query?.range) qs.set("range", query.range);
+    else if (hours === 1) qs.set("range", "1h");
+    else if (hours === 24) qs.set("range", "24h");
+    else if (hours === 168) qs.set("range", "7d");
+    else if (hours === 720) qs.set("range", "30d");
     return this.request<unknown>("GET", `/api/history?${qs.toString()}`).then(normalizeHistoryPoints);
+  }
+
+  getActuatorHistory(actuatorId: string, from: Date, to: Date): Promise<ActuatorRunDto[]> {
+    const qs = new URLSearchParams({
+      from: from.toISOString(),
+      to: to.toISOString(),
+    });
+    return this.request<unknown>(
+      "GET",
+      `/api/actuators/${encodeURIComponent(actuatorId)}/history?${qs.toString()}`
+    ).then(normalizeActuatorRuns);
   }
 
   getActuators(): Promise<ActuatorDto[]> {

@@ -1,208 +1,487 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useApp } from "../context/AppContext";
-import { HistoryPointDto } from "../types/api";
-import { DEMO_HISTORY } from "../utils/demoData";
+import { ActuatorRunDto, AlertDto, HistoryPointDto } from "../types/api";
+import { DEMO_HISTORY, DEMO_REFRESH_HISTORY, DEMO_REFRESH_RUNS, demoPerfHistory } from "../utils/demoData";
 import { celsiusToFahrenheit } from "../utils/format";
+import { canonicalMetric, isMetricInstalled } from "../utils/readingsNormalize";
+import { TrendsChart, ChartSeries, RelayLane } from "../components/TrendsChart";
+import {
+  TREND_METRICS,
+  TrendMetricId,
+  TrendRangeId,
+  TrendResolution,
+  RESOLUTION_BUCKET,
+  alertsInRange,
+  buildTrendsCsv,
+  compareDelta,
+  computeSeriesStats,
+  formatStat,
+  previousWindow,
+  rangeWindow,
+  seriesFromHistory,
+} from "../utils/trends";
+import { isPhFault } from "../utils/homeMetrics";
+import { isLightsKind } from "../utils/actuators";
 
-type MetricKey = "airTempC" | "humidityPct" | "vpdKpa" | "ph";
+const OVERLAY_DEFAULT: TrendMetricId[] = ["humidity", "airTemp", "vpd"];
 
-const METRIC_META: Record<
-  MetricKey,
-  {
-    label: string;
-    unit: string;
-    color: string;
-    minY: number;
-    maxY: number;
-    ticks: number[];
-    bandLow: number;
-    bandHigh: number;
-    transform?: (v: number) => number;
-  }
-> = {
-  airTempC: {
-    label: "Air temp",
-    unit: "°F",
-    color: "#FF9F0A",
-    minY: 55,
-    maxY: 85,
-    ticks: [55, 65, 75, 85],
-    bandLow: 65,
-    bandHigh: 75,
-    transform: celsiusToFahrenheit,
-  },
-  humidityPct: {
-    label: "Humidity",
-    unit: "%",
-    color: "#32ADE6",
-    minY: 10,
-    maxY: 90,
-    ticks: [10, 30, 50, 70, 90],
-    bandLow: 50,
-    bandHigh: 70,
-  },
-  vpdKpa: {
-    label: "VPD",
-    unit: "kPa",
-    color: "#30D158",
-    minY: 0,
-    maxY: 1.6,
-    ticks: [0, 0.4, 0.8, 1.2, 1.6],
-    bandLow: 0.5,
-    bandHigh: 1.1,
-  },
-  ph: {
-    label: "pH",
-    unit: "pH",
-    color: "#BF5AF2",
-    minY: 4.5,
-    maxY: 7.5,
-    ticks: [4.5, 5.5, 6.5, 7.5],
-    bandLow: 5.5,
-    bandHigh: 6.2,
-  },
-};
+function downloadCsv(filename: string, csv: string) {
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function toLocalInput(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 
 export const TrendsScreen: React.FC = () => {
-  const { demoMode, api } = useApp();
-  const [metric, setMetric] = useState<MetricKey>("humidityPct");
-  const [hours, setHours] = useState<number>(24);
-  const [points, setPoints] = useState<HistoryPointDto[]>(DEMO_HISTORY.humidityPct);
+  const { demoMode, api, serverClock, dashboardMetrics, readings, alerts, actuators } = useApp();
+  const [range, setRange] = useState<TrendRangeId>("24h");
+  const [resolution, setResolution] = useState<TrendResolution>("hourly");
+  const [compare, setCompare] = useState(true);
+  const [selected, setSelected] = useState<TrendMetricId[]>(OVERLAY_DEFAULT);
+  const [customFrom, setCustomFrom] = useState("");
+  const [customTo, setCustomTo] = useState("");
+  const [history, setHistory] = useState<Partial<Record<TrendMetricId, HistoryPointDto[]>>>({});
+  const [prevHistory, setPrevHistory] = useState<Partial<Record<TrendMetricId, HistoryPointDto[]>>>({});
+  const [runs, setRuns] = useState<Record<string, ActuatorRunDto[]>>({});
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const timeWindow = useMemo(() => {
+    const from = customFrom ? new Date(customFrom) : null;
+    const to = customTo ? new Date(customTo) : null;
+    return rangeWindow(range, serverClock, from, to);
+  }, [range, serverClock, customFrom, customTo]);
+
+  const phMetric = dashboardMetrics.find((m) => canonicalMetric(m.metric) === "ph");
+  const phInstalled = phMetric ? phMetric.installed : isMetricInstalled(readings, "ph", true);
+  const phFault = isPhFault({
+    installed: phInstalled,
+    value: readings.ph,
+    status: phMetric?.status,
+    quality: readings.byMetric?.ph?.quality ?? phMetric?.quality,
+  });
+  const aqInstalled = isMetricInstalled(readings, "airQuality", true);
+  const co2Installed = Boolean(readings.installed && readings.installed.co2);
+  const ecInstalled = isMetricInstalled(readings, "ec", readings.ecMsCm != null);
 
   useEffect(() => {
     if (demoMode) {
-      setPoints(DEMO_HISTORY[metric] ?? []);
+      const shot = new URLSearchParams(window.location.search).get("shot");
+      const refresh = shot === "refresh" || shot === "perf";
+      const source = shot === "perf" ? demoPerfHistory(serverClock) : refresh ? DEMO_REFRESH_HISTORY : DEMO_HISTORY;
+      setHistory({
+        humidity: source.humidityPct,
+        airTemp: source.airTempC,
+        vpd: source.vpdKpa,
+        ph: source.ph,
+        airQuality: [],
+      });
+      setPrevHistory({
+        humidity: source.humidityPct.map((p) => ({
+          ...p,
+          average: p.average == null ? null : p.average + 4,
+        })),
+        airTemp: source.airTempC,
+        vpd: source.vpdKpa.map((p) => ({
+          ...p,
+          average: p.average == null ? null : Math.max(0.4, p.average - 0.2),
+        })),
+      });
+      setRuns(refresh ? DEMO_REFRESH_RUNS : {});
+      if (shot === "perf") setRange("30d");
       return;
     }
+
     let cancelled = false;
-    void api
-      .getHistory(metric, hours)
-      .then((res) => {
-        if (!cancelled) setPoints(res);
+    const bucket = RESOLUTION_BUCKET[resolution];
+    const metrics: TrendMetricId[] = ["humidity", "airTemp", "vpd", "ph", "airQuality"];
+    const prev = previousWindow(timeWindow.from, timeWindow.to);
+
+    void Promise.all(
+      metrics.map(async (id) => {
+        const meta = TREND_METRICS[id];
+        const [current, previous] = await Promise.all([
+          api
+            .getHistory(meta.historyMetric, timeWindow.hours, {
+              from: timeWindow.from,
+              to: timeWindow.to,
+              bucket,
+              range: range === "custom" ? undefined : range,
+            })
+            .catch(() => [] as HistoryPointDto[]),
+          compare
+            ? api
+                .getHistory(meta.historyMetric, timeWindow.hours, {
+                  from: prev.from,
+                  to: prev.to,
+                  bucket,
+                })
+                .catch(() => [] as HistoryPointDto[])
+            : Promise.resolve([] as HistoryPointDto[]),
+        ]);
+        return { id, current, previous };
+      })
+    )
+      .then(async (rows) => {
+        if (cancelled) return;
+        const next: Partial<Record<TrendMetricId, HistoryPointDto[]>> = {};
+        const nextPrev: Partial<Record<TrendMetricId, HistoryPointDto[]>> = {};
+        for (const row of rows) {
+          next[row.id] = row.current;
+          nextPrev[row.id] = row.previous;
+        }
+        setHistory(next);
+        setPrevHistory(nextPrev);
+        setLoadError(null);
+
+        const runEntries = await Promise.all(
+          actuators.map(async (act) => {
+            const list = await api.getActuatorHistory(act.id, timeWindow.from, timeWindow.to).catch(() => [] as ActuatorRunDto[]);
+            return [act.id, list] as const;
+          })
+        );
+        if (!cancelled) {
+          const map: Record<string, ActuatorRunDto[]> = {};
+          for (const [id, list] of runEntries) map[id] = list;
+          setRuns(map);
+        }
       })
       .catch(() => {
-        if (!cancelled) setPoints([]);
+        if (!cancelled) setLoadError("History is not available right now.");
       });
+
     return () => {
       cancelled = true;
     };
-  }, [demoMode, api, metric, hours]);
+  }, [demoMode, api, timeWindow.from, timeWindow.to, timeWindow.hours, resolution, compare, range, actuators, serverClock]);
 
-  const meta = METRIC_META[metric];
-  const width = 920;
-  const height = 340;
-  const padL = 52;
-  const padR = 20;
-  const padT = 20;
-  const padB = 34;
-  const plotW = width - padL - padR;
-  const plotH = height - padT - padB;
-
-  const yFor = (val: number) => {
-    const clamped = Math.max(meta.minY, Math.min(meta.maxY, val));
-    const ratio = (clamped - meta.minY) / (meta.maxY - meta.minY);
-    return padT + plotH * (1 - ratio);
+  const metricMeta = (id: TrendMetricId) => {
+    const key = id === "airTemp" ? "temperature" : id === "humidity" ? "humidity" : id;
+    return dashboardMetrics.find((m) => canonicalMetric(m.metric) === canonicalMetric(key));
   };
 
-  const validPoints = points
-    .map((p, i) => {
-      const raw = p.average ?? p.value;
-      if (raw === null || raw === undefined) return null;
-      const val = meta.transform ? meta.transform(raw) : raw;
-      const x =
-        points.length > 1
-          ? padL + (i / (points.length - 1)) * plotW
-          : padL + plotW / 2;
-      return { x, y: yFor(val), val, ts: p.timestampUtc };
-    })
-    .filter((p): p is { x: number; y: number; val: number; ts: string } => p !== null);
+  const bandFor = (id: TrendMetricId) => {
+    const metric = metricMeta(id);
+    const meta = TREND_METRICS[id];
+    const lowRaw = metric?.rangeLow;
+    const highRaw = metric?.rangeHigh;
+    const low = lowRaw != null ? (meta.temperature ? celsiusToFahrenheit(lowRaw) : lowRaw) : meta.fallbackLow;
+    const high = highRaw != null ? (meta.temperature ? celsiusToFahrenheit(highRaw) : highRaw) : meta.fallbackHigh;
+    return { low, high };
+  };
 
-  const polyline = validPoints.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-  const bandTop = yFor(meta.bandHigh);
-  const bandBottom = yFor(meta.bandLow);
+  const chartSeries: ChartSeries[] = selected
+    .filter((id) => id !== "ph" || !phFault)
+    .map((id) => ({
+      id,
+      points: seriesFromHistory(history[id] ?? [], TREND_METRICS[id].temperature),
+      previous: compare ? seriesFromHistory(prevHistory[id] ?? [], TREND_METRICS[id].temperature) : undefined,
+    }));
+
+  const lanes: RelayLane[] = actuators.map((act) => ({
+    id: act.id,
+    name: act.name,
+    kind: isLightsKind(act.kind) ? "lights" : String(act.kind),
+    runs: runs[act.id] ?? [],
+  }));
+
+  const rangeAlerts = alertsInRange(alerts, timeWindow.from, timeWindow.to);
+  const humidityBand = bandFor("humidity");
+
+  const toggleMetric = (id: TrendMetricId) => {
+    if (id === "ph" && phFault) return;
+    if (id === "airQuality" && !aqInstalled) return;
+    setSelected((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  };
+
+  const exportCsv = () => {
+    const columns = (["humidity", "airTemp", "vpd", "ph", "airQuality"] as TrendMetricId[])
+      .filter((id) => selected.includes(id) || id === "ph")
+      .map((id) => ({
+        label: TREND_METRICS[id].label,
+        unit: TREND_METRICS[id].unit,
+        series: seriesFromHistory(history[id] ?? [], TREND_METRICS[id].temperature),
+      }));
+    downloadCsv(`hydrotronics-trends-${range}.csv`, buildTrendsCsv(columns));
+  };
+
+  const compareLabel =
+    range === "1h" ? "Compare previous 1 h" : range === "7d" ? "Compare previous 7 d" : range === "30d" ? "Compare previous 30 d" : range === "custom" ? "Compare previous period" : "Compare previous 24 h";
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <div className="seg" style={{ height: 44 }}>
-          {(Object.keys(METRIC_META) as MetricKey[]).map((k) => (
-            <button
-              key={k}
-              type="button"
-              className={`seg-btn ${metric === k ? "sel" : ""}`}
-              onClick={() => setMetric(k)}
-            >
-              {METRIC_META[k].label}
+    <div className="trends-page">
+      <div className="trends-bar">
+        <span className="trends-kicker">Range</span>
+        <div className="trends-seg">
+          {([
+            ["1h", "1 h"],
+            ["24h", "24 h"],
+            ["7d", "7 d"],
+            ["30d", "30 d"],
+            ["custom", "Custom…"],
+          ] as Array<[TrendRangeId, string]>).map(([id, label]) => (
+            <button key={id} type="button" className={range === id ? "sel" : ""} onClick={() => setRange(id)}>
+              {label}
             </button>
           ))}
         </div>
-
-        <div className="seg" style={{ height: 44 }}>
-          {[6, 12, 24, 72].map((h) => (
-            <button
-              key={h}
-              type="button"
-              className={`seg-btn num ${hours === h ? "sel" : ""}`}
-              onClick={() => setHours(h)}
-            >
-              {h}h
+        <span className="trends-kicker">Resolution</span>
+        <div className="trends-seg">
+          {([
+            ["raw", "Raw · 5 min"],
+            ["hourly", "Hourly"],
+            ["daily", "Daily"],
+          ] as Array<[TrendResolution, string]>).map(([id, label]) => (
+            <button key={id} type="button" className={resolution === id ? "sel" : ""} onClick={() => setResolution(id)}>
+              {label}
             </button>
           ))}
+        </div>
+        <span className="trends-grow" />
+        <button type="button" className={`trends-btn${compare ? " on" : ""}`} onClick={() => setCompare((v) => !v)}>
+          {compareLabel}
+        </button>
+        <button type="button" className="trends-btn" onClick={exportCsv}>
+          Export CSV
+        </button>
+      </div>
+
+      {range === "custom" && (
+        <div className="trends-custom">
+          <label>
+            From
+            <input type="datetime-local" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} />
+          </label>
+          <label>
+            To
+            <input type="datetime-local" value={customTo || toLocalInput(serverClock)} onChange={(e) => setCustomTo(e.target.value)} />
+          </label>
+        </div>
+      )}
+
+      <div className="trends-chips">
+        <span className="trends-kicker">Metrics</span>
+        <button type="button" className={`trends-chip${selected.includes("airTemp") ? " on" : ""}`} onClick={() => toggleMetric("airTemp")}>
+          <i style={{ background: TREND_METRICS.airTemp.color }} />
+          Air temp
+        </button>
+        <button type="button" className={`trends-chip${selected.includes("humidity") ? " on" : ""}`} onClick={() => toggleMetric("humidity")}>
+          <i style={{ background: TREND_METRICS.humidity.color }} />
+          Humidity
+        </button>
+        <button type="button" className={`trends-chip${selected.includes("vpd") ? " on" : ""}`} onClick={() => toggleMetric("vpd")}>
+          <i style={{ background: TREND_METRICS.vpd.color }} />
+          VPD
+        </button>
+        <button type="button" className={`trends-chip${phFault ? " fault" : selected.includes("ph") ? " on" : ""}`} onClick={() => toggleMetric("ph")}>
+          <i />
+          pH
+          {phFault && <small>FAULT</small>}
+        </button>
+        <button
+          type="button"
+          className={`trends-chip${selected.includes("airQuality") ? " on" : ""}${aqInstalled ? "" : " ni"}`}
+          onClick={() => toggleMetric("airQuality")}
+          disabled={!aqInstalled}
+        >
+          <i />
+          Air quality <small>MQ135</small>
+        </button>
+        <span className={`trends-chip ni`}>
+          <i />
+          CO₂<small>{co2Installed ? "" : "Not installed"}</small>
+        </span>
+        <span className="trends-chip ni">
+          <i />
+          EC / Water temp<small>{ecInstalled ? "" : "Not installed"}</small>
+        </span>
+      </div>
+
+      <div className="trends-main">
+        <section className="card trends-chart-card">
+          <div className="trends-chart-head">
+            <div>
+              <h2>
+                {selected.map((id) => TREND_METRICS[id].label).join(", ") || "Trends"} · {timeWindow.label}
+              </h2>
+              <div className="trends-chart-sub num">
+                {timeWindow.from.toLocaleString()} → {timeWindow.to.toLocaleString()} ·{" "}
+                {resolution === "raw" ? "raw 5 min" : resolution === "daily" ? "daily averages" : "hourly averages"} · shaded =
+                lights off · Humidity target band
+              </div>
+            </div>
+            <div className="trends-legend">
+              <span>
+                <i className="ln" style={{ background: "#5AC8FA" }} /> Humidity (left)
+              </span>
+              <span>
+                <i className="ln" style={{ background: "#FF9F0A" }} /> Air temp (right)
+              </span>
+              <span>
+                <i className="ln" style={{ background: "#BF5AF2" }} /> VPD (far right)
+              </span>
+              {compare && (
+                <span>
+                  <i className="dash" style={{ borderColor: "#5AC8FA" }} /> Previous period
+                </span>
+              )}
+              <span>
+                <i className="band" /> Target band
+              </span>
+              <span>
+                <i className="mk" style={{ background: "#FF453A" }} /> Critical
+              </span>
+              <span>
+                <i className="mk" style={{ background: "#F59F00" }} /> Warning
+              </span>
+            </div>
+          </div>
+          {loadError && <div className="trends-empty">{loadError}</div>}
+          <TrendsChart
+            from={timeWindow.from}
+            to={timeWindow.to}
+            series={chartSeries}
+            humidityBand={selected.includes("humidity") ? humidityBand : null}
+            alerts={rangeAlerts}
+            lanes={lanes}
+            compare={compare}
+          />
+        </section>
+
+        <div className="trends-side">
+          <section className="card trends-panel">
+            <h3>
+              Alarms in range <small>{rangeAlerts.length}</small>
+            </h3>
+            {rangeAlerts.length === 0 && <div className="trends-empty">No alarms in this range.</div>}
+            {rangeAlerts.slice(0, 6).map((alert: AlertDto) => (
+              <div key={alert.id} className="trends-event">
+                <span className="mk" style={{ background: /crit/i.test(alert.severity) ? "#FF453A" : "#F59F00" }} />
+                <div>
+                  <div className="t">{alert.title || alert.message}</div>
+                  <div className="d num">
+                    {new Date(alert.createdAtUtc).toLocaleString()}
+                    {alert.clearedAtUtc ? "" : " · active"}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </section>
+          <section className="card trends-panel trends-compare">
+            <h3>Compared with previous period</h3>
+            {(["humidity", "airTemp", "vpd"] as TrendMetricId[]).map((id) => {
+              const meta = TREND_METRICS[id];
+              const band = bandFor(id);
+              const current = computeSeriesStats(seriesFromHistory(history[id] ?? [], meta.temperature), band.low, band.high);
+              const previous = computeSeriesStats(seriesFromHistory(prevHistory[id] ?? [], meta.temperature), band.low, band.high);
+              return (
+                <div key={id} className="row num">
+                  <span>{meta.label} avg</span>
+                  <b>
+                    {formatStat(current.avg, meta.digits)} {meta.unit}{" "}
+                    <span>{compareDelta(current.avg, previous.avg, meta.digits)}</span>
+                  </b>
+                </div>
+              );
+            })}
+            <div className="row num">
+              <span>Humidity in range</span>
+              <b>
+                {formatStat(
+                  computeSeriesStats(seriesFromHistory(history.humidity ?? [], false), humidityBand.low, humidityBand.high).inRangePct,
+                  0
+                )}{" "}
+                %
+              </b>
+            </div>
+          </section>
         </div>
       </div>
 
-      <section className="card" style={{ padding: 20 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 12 }}>
-          <div>
-            <h2 style={{ fontSize: 16, fontWeight: 600 }}>
-              {meta.label} ({meta.unit}) · Last {hours} hours
-            </h2>
-            <div className="ter num" style={{ fontSize: 12, marginTop: 2 }}>
-              Target band {meta.bandLow}–{meta.bandHigh} {meta.unit} · {validPoints.length} samples
-            </div>
+      <div className="trends-stats">
+        {(["humidity", "airTemp", "vpd"] as TrendMetricId[]).map((id) => {
+          const meta = TREND_METRICS[id];
+          const band = bandFor(id);
+          const stats = computeSeriesStats(seriesFromHistory(history[id] ?? [], meta.temperature), band.low, band.high);
+          const inClass = stats.inRangePct == null ? "" : stats.inRangePct < 80 ? "bad" : "good";
+          return (
+            <section key={id} className="card trends-stat">
+              <div className="h">
+                <i style={{ background: meta.color }} />
+                {meta.label}
+                <span className="r">
+                  Target {formatStat(band.low, meta.temperature ? 0 : meta.digits)}–{formatStat(band.high, meta.temperature ? 0 : meta.digits)} {meta.unit}
+                </span>
+              </div>
+              <div className="g num">
+                <div>
+                  <small>Min</small>
+                  <b>{formatStat(stats.min, meta.digits)}</b>
+                </div>
+                <div>
+                  <small>Avg</small>
+                  <b>{formatStat(stats.avg, meta.digits)}</b>
+                </div>
+                <div>
+                  <small>Max</small>
+                  <b>{formatStat(stats.max, meta.digits)}</b>
+                </div>
+                <div>
+                  <small>In range</small>
+                  <b className={inClass}>{stats.inRangePct == null ? "—" : `${Math.round(stats.inRangePct)}%`}</b>
+                </div>
+              </div>
+            </section>
+          );
+        })}
+        <section className="card trends-stat fault">
+          <div className="h">
+            <i style={{ background: "#4B5563" }} />
+            pH
+            <span className="r">Target {formatStat(bandFor("ph").low, 1)}–{formatStat(bandFor("ph").high, 1)} pH</span>
           </div>
-        </div>
-
-        <svg viewBox={`0 0 ${width} ${height}`} style={{ width: "100%", height: "auto" }}>
-          {/* Target Band */}
-          <rect
-            x={padL}
-            y={bandTop}
-            width={plotW}
-            height={Math.max(2, bandBottom - bandTop)}
-            fill="rgba(48, 209, 88, 0.12)"
-          />
-
-          {/* Horizontal Grid + Ticks */}
-          {meta.ticks.map((t) => {
-            const y = yFor(t);
-            return (
-              <g key={t}>
-                <line x1={padL} y1={y} x2={padL + plotW} y2={y} stroke="#1E2631" strokeWidth="1" />
-                <text x={padL - 10} y={y + 4} textAnchor="end" fill="#7A8596" fontSize="11">
-                  {t}
-                </text>
-              </g>
-            );
-          })}
-
-          {/* Series Path */}
-          {validPoints.length > 1 && (
-            <polyline
-              fill="none"
-              stroke={meta.color}
-              strokeWidth="2.5"
-              strokeLinejoin="round"
-              strokeLinecap="round"
-              points={polyline}
-            />
+          {phFault ? (
+            <>
+              <div className="msg">Fault · no valid reading</div>
+              <div className="sub2">Stats resume when the probe reports again</div>
+            </>
+          ) : (
+            <div className="g num">
+              {(() => {
+                const band = bandFor("ph");
+                const stats = computeSeriesStats(seriesFromHistory(history.ph ?? [], false), band.low, band.high);
+                return (
+                  <>
+                    <div>
+                      <small>Min</small>
+                      <b>{formatStat(stats.min, 2)}</b>
+                    </div>
+                    <div>
+                      <small>Avg</small>
+                      <b>{formatStat(stats.avg, 2)}</b>
+                    </div>
+                    <div>
+                      <small>Max</small>
+                      <b>{formatStat(stats.max, 2)}</b>
+                    </div>
+                    <div>
+                      <small>In range</small>
+                      <b>{stats.inRangePct == null ? "—" : `${Math.round(stats.inRangePct)}%`}</b>
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
           )}
-
-          {validPoints.map((p, idx) => (
-            <circle key={idx} cx={p.x} cy={p.y} r="3" fill={meta.color} />
-          ))}
-        </svg>
-      </section>
+        </section>
+      </div>
     </div>
   );
 };

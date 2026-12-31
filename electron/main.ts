@@ -94,10 +94,10 @@ let mainWindow: BrowserWindow | null = null;
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 800,
-    minWidth: 1024,
-    minHeight: 680,
+    width: 1366,
+    height: 768,
+    minWidth: 1280,
+    minHeight: 720,
     backgroundColor: "#0A0D12",
     title: "Hydrotronics",
     autoHideMenuBar: true,

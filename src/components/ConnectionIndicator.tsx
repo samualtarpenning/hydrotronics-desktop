@@ -134,7 +134,11 @@ export const ConnectionIndicator: React.FC = () => {
         aria-label={`Connection: ${presentation.pillLabel}. Show details.`}
         onClick={() => setOpen((v) => !v)}
       >
-        <ConnectionGlyph presentation={presentation} size={16} spinning />
+        {connectionStatus === "connected" ? (
+          <span className="conn-live-dot" aria-hidden="true" />
+        ) : (
+          <ConnectionGlyph presentation={presentation} size={16} spinning />
+        )}
         <span className="conn-pill-label" style={{ color: presentation.labelColor }}>
           {presentation.pillLabel}
         </span>
