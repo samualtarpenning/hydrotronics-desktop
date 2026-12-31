@@ -8,7 +8,7 @@ import {
   TimerPreviewResponse,
   TimerRuleDto,
 } from "../types/api";
-import { formatClock, formatShortDate, toIsoDate } from "../utils/format";
+import { formatClock, formatShortDate, toIsoDate, zonedClockParts } from "../utils/format";
 import {
   ALL_DAYS,
   DAY_LABELS,
@@ -134,6 +134,7 @@ export const TimersScreen: React.FC = () => {
     timersEpoch,
     systemTime,
     systemStatus,
+    serverTimeZone,
   } = useApp();
 
   const isDisconnected = controlsPaused;
@@ -214,8 +215,9 @@ export const TimersScreen: React.FC = () => {
   const dragRef = useRef<DragState | null>(null);
   dragRef.current = drag;
 
-  const nowSeconds = serverClock.getHours() * 3600 + serverClock.getMinutes() * 60 + serverClock.getSeconds();
-  const dateIso = toIsoDate(viewDate);
+  const zonedNow = zonedClockParts(serverClock, serverTimeZone);
+  const nowSeconds = zonedNow.hours * 3600 + zonedNow.minutes * 60 + zonedNow.seconds;
+  const dateIso = toIsoDate(viewDate, serverTimeZone);
 
   const rulesForDate = useMemo(
     () => timerRules.filter((r) => r.enabled && ruleAppliesOnDate(r, dateIso)),
@@ -1013,7 +1015,7 @@ export const TimersScreen: React.FC = () => {
             </div>
             <div className="tm3-datenav">
               <button type="button" className="nb" aria-label="Previous day" onClick={() => setViewDate((d) => { const n = new Date(d); n.setDate(d.getDate() - 1); return n; })}>‹</button>
-              <span className="d">{formatShortDate(viewDate)}</span>
+              <span className="d">{formatShortDate(viewDate, serverTimeZone)}</span>
               <button type="button" className="nb" aria-label="Next day" onClick={() => setViewDate((d) => { const n = new Date(d); n.setDate(d.getDate() + 1); return n; })}>›</button>
             </div>
             <button type="button" className="tm3-chipbtn" onClick={() => setViewDate(new Date(serverClock))}>Today</button>
@@ -1189,10 +1191,10 @@ export const TimersScreen: React.FC = () => {
                     {narrow || drawer ? (
                       <>
                         <small>Now</small>
-                        {formatClock(serverClock)}
+                        {formatClock(serverClock, false, serverTimeZone)}
                       </>
                     ) : (
-                      <>Now {formatClock(serverClock)}</>
+                      <>Now {formatClock(serverClock, false, serverTimeZone)}</>
                     )}
                   </div>
                 </div>

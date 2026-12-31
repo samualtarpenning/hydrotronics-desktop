@@ -7,9 +7,9 @@ import { AlertTriangleIcon } from "./Icons";
 export const ConnectionBanner: React.FC<{
   onOpenDetails: () => void;
 }> = ({ onOpenDetails }) => {
-  const { bannerVisible, connectionStatus, lastConnectedAt, retryNow, retrying, setScreen } = useApp();
+  const { bannerVisible, connectionStatus, lastConnectedAt, retryNow, retrying, setScreen, serverTimeZone } = useApp();
   if (!bannerVisible) return null;
-  const copy = bannerCopy(connectionStatus, lastConnectedAt ? formatClock(lastConnectedAt) : null);
+  const copy = bannerCopy(connectionStatus, lastConnectedAt ? formatClock(lastConnectedAt, false, serverTimeZone) : null);
   if (!copy) return null;
 
   return (

@@ -26,13 +26,13 @@ describe("updates API client", () => {
       baseUrl: "https://api.example.test",
       apiKey: "k",
       fetchImpl: mockFetch as unknown as typeof fetch,
-      clientVersion: "1.0.0",
+      clientVersion: "1.1.0",
     });
 
     await client.getUpdates();
     const [url, init] = mockFetch.mock.calls[0];
     expect(url).toBe("https://api.example.test/api/v2/updates");
-    expect((init.headers as Record<string, string>)["X-Client-Version"]).toBe("1.0.0");
+    expect((init.headers as Record<string, string>)["X-Client-Version"]).toBe("1.1.0");
     expect((init.headers as Record<string, string>)["X-Api-Key"]).toBe("k");
   });
 

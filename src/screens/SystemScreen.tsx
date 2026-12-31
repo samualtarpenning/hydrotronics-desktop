@@ -183,6 +183,7 @@ export const SystemScreen: React.FC = () => {
     setScreen,
     setFocusUpdateTarget,
     universalServerVersion,
+    desktopAppVersion,
   } = useApp();
 
   const openUpdates = (target: string) => {
@@ -242,8 +243,9 @@ export const SystemScreen: React.FC = () => {
     typeof settings.timers?.servicePort === "number" ? settings.timers.servicePort : 8081;
 
   const phCal = calibrations.find((c) => /pH/i.test(c.sensor));
-  const phPill = phCalibrationPill(phCal?.status);
   const phValue = readings.ph;
+  const phFault = phCal?.status !== "not_installed" && (phValue == null || !Number.isFinite(phValue));
+  const phPill = phFault ? { label: "FAULT", tone: "none" as const } : phCalibrationPill(phCal?.status);
 
   const sortedActuators = [...actuators].sort((a, b) => a.relayIndex - b.relayIndex);
 
@@ -294,7 +296,7 @@ export const SystemScreen: React.FC = () => {
           {!connected && <div className="sys-last-known">Last known</div>}
           <KvRow label="Live updates" value={liveUpdatesValue(connectionStatus)} />
           {!connected && lastConnectedAt && (
-            <KvRow label="Last connected" value={formatClock(lastConnectedAt)} />
+            <KvRow label="Last connected" value={formatClock(lastConnectedAt, false, timezone)} />
           )}
           <div className="sys-kv">
             <span className="sys-kv-label">Latency</span>
@@ -327,6 +329,7 @@ export const SystemScreen: React.FC = () => {
             <div className="sys-hero-title num">{versionHero}</div>
             {buildMeta && <span className="sys-build-chip">build {buildMeta}</span>}
           </div>
+          <KvRow label="Desktop app" value={`v${desktopAppVersion.replace(/^v/i, "")}`} />
           <KvRow label="Uptime" value={formatUptime(uptimeSeconds)} />
           <KvRow label="Started" value={formatStartedAt(started, timezone)} />
           <button
@@ -563,7 +566,7 @@ export const SystemScreen: React.FC = () => {
               <div className="sys-device-sub">
                 Live{" "}
                 <strong className="num">
-                  {phValue != null ? `${phValue.toFixed(2)} pH` : "—"}
+                  {phFault ? "Fault" : phValue != null ? `${phValue.toFixed(2)} pH` : "—"}
                 </strong>
                 {phCal?.lastCalibratedAtUtc
                   ? ` · calibrated ${formatMonthDay(phCal.lastCalibratedAtUtc, timezone)}`

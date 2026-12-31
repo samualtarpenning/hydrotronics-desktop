@@ -13,6 +13,7 @@ import { SystemScreen } from "./screens/SystemScreen";
 import { UpdatesScreen } from "./screens/UpdatesScreen";
 import { ConnectionBanner } from "./components/ConnectionBanner";
 import { ConnectionAnnouncer } from "./components/ConnectionAnnouncer";
+import { useUiScale } from "./hooks/useUiScale";
 
 const ActiveScreen: React.FC = () => {
   const { screen, configReady, demoMode } = useApp();
@@ -56,6 +57,7 @@ const AppToast: React.FC = () => {
 
 const AppShell: React.FC = () => {
   const [, setDetailsTick] = useState(0);
+  useUiScale();
   return (
     <div className="app-shell">
       <Sidebar />

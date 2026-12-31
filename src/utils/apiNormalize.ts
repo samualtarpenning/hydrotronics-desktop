@@ -7,6 +7,7 @@ import {
   CameraStillDto,
   DashboardMetricDto,
   DashboardResponse,
+  ActuatorRunDto,
   HistoryPointDto,
   ProfileSetpointDto,
   ReadingDto,
@@ -279,7 +280,35 @@ function normalizeDashboardMetric(raw: unknown): DashboardMetricDto | null {
     baseline24h: asNumber(record.baseline24h),
     percentOfBaseline: asNumber(record.percentOfBaseline),
     advisoryState: asString(record.advisoryState),
+    days: Array.isArray(record.days)
+      ? record.days
+          .map((item) => {
+            const day = asRecord(item);
+            if (!day) return null;
+            return { date: asString(day.date), status: asString(day.status) };
+          })
+          .filter((item): item is { date: string | null; status: string | null } => item != null)
+      : null,
   };
+}
+
+export function normalizeActuatorRuns(payload: unknown): ActuatorRunDto[] {
+  const list = Array.isArray(payload) ? payload : [];
+  const runs: ActuatorRunDto[] = [];
+  for (const item of list) {
+    const record = asRecord(item);
+    if (!record) continue;
+    const onFromUtc = iso(record.onFromUtc) ?? iso(record.fromUtc) ?? iso(record.onFrom);
+    const toUtc = iso(record.toUtc) ?? iso(record.offAtUtc) ?? iso(record.to);
+    if (!onFromUtc || !toUtc) continue;
+    runs.push({
+      actuatorId: asString(record.actuatorId) ?? undefined,
+      actuatorKind: asString(record.actuatorKind),
+      onFromUtc,
+      toUtc,
+    });
+  }
+  return runs;
 }
 
 export function normalizeDashboard(payload: unknown): DashboardResponse {

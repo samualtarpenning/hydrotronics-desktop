@@ -90,6 +90,12 @@ export interface DashboardMetricDto {
   baseline24h?: number | null;
   percentOfBaseline?: number | null;
   advisoryState?: string | null;
+  days?: DailyStatusDto[] | null;
+}
+
+export interface DailyStatusDto {
+  date?: string | null;
+  status?: string | null;
 }
 
 export interface DashboardResponse {
@@ -313,6 +319,13 @@ export interface HistoryPointDto {
   value?: number | null;
   min?: number | null;
   max?: number | null;
+}
+
+export interface ActuatorRunDto {
+  actuatorId?: string;
+  actuatorKind?: string | null;
+  onFromUtc: string;
+  toUtc: string;
 }
 
 export interface HistoryResponseDto {
