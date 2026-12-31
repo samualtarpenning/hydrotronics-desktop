@@ -114,6 +114,9 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       strictPort: true,
       proxy,
+      watch: {
+        ignored: ["**/.vs/**", "**/bin/**", "**/obj/**"],
+      },
     },
     preview: {
       port: 5173,
