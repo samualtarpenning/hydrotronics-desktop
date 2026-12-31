@@ -28,7 +28,7 @@ function hourPoints(
 
 export function buildReportFixtureBundle(): ReportBundle {
   const bundle = emptyBundle(REPORT_FIXTURE_NOW, REPORT_FIXTURE_TZ);
-  const from = "2026-12-23T12:00:00.000Z";
+  const from = "2026-12-16T12:00:00.000Z";
   bundle.metrics = [
     { metric: "temperature", installed: true, state: "ok", unit: "C" },
     { metric: "humidity", installed: true, state: "ok", unit: "%" },
@@ -48,10 +48,10 @@ export function buildReportFixtureBundle(): ReportBundle {
     sensorInstalled: true,
     timeInTargetHours: 20,
     totalHours: 24,
-    points: hourPoints(from, 24 * 8, (index) => {
+    points: hourPoints(from, 24 * 15, (index) => {
       const hour = (6 + (index % 24)) % 24;
       const day = hour >= 6 && hour < 22;
-      const late = index > 24 * 7 + 18;
+      const late = index > 24 * 14 + 18;
       if (late) return 24.8;
       return day ? 23.1 + Math.sin(index / 5) * 0.4 : 20.7 + Math.cos(index / 6) * 0.3;
     }),
@@ -62,10 +62,10 @@ export function buildReportFixtureBundle(): ReportBundle {
     sensorInstalled: true,
     timeInTargetHours: 16,
     totalHours: 24,
-    points: hourPoints(from, 24 * 8, (index) => {
+    points: hourPoints(from, 24 * 15, (index) => {
       const hour = (6 + (index % 24)) % 24;
       const day = hour >= 6 && hour < 22;
-      const late = index > 24 * 7 + 18;
+      const late = index > 24 * 14 + 18;
       if (late) return 28;
       return day ? 52 + Math.sin(index / 4) * 4 : 63 + Math.cos(index / 5) * 2;
     }),
@@ -76,7 +76,7 @@ export function buildReportFixtureBundle(): ReportBundle {
     sensorInstalled: true,
     timeInTargetHours: 18,
     totalHours: 24,
-    points: hourPoints(from, 24 * 8, (index) => {
+    points: hourPoints(from, 24 * 15, (index) => {
       const hour = (6 + (index % 24)) % 24;
       return hour >= 6 && hour < 22 ? 1.28 : 0.74;
     }),
@@ -87,7 +87,7 @@ export function buildReportFixtureBundle(): ReportBundle {
     sensorInstalled: true,
     timeInTargetHours: 0,
     totalHours: 24,
-    points: hourPoints(from, 24 * 8, () => null),
+    points: hourPoints(from, 24 * 15, () => null),
   };
   bundle.history.airQuality = {
     metric: "airQuality",
@@ -104,8 +104,8 @@ export function buildReportFixtureBundle(): ReportBundle {
     { id: "act-exhaust", kind: "exhaust", name: "Exhaust", relayIndex: 3 },
   ];
   const runs = [];
-  for (let day = 0; day < 8; day++) {
-    const lightsOn = new Date(Date.parse("2026-12-23T12:00:00.000Z") + day * 86_400_000).toISOString();
+  for (let day = 0; day < 15; day++) {
+    const lightsOn = new Date(Date.parse("2026-12-16T12:00:00.000Z") + day * 86_400_000).toISOString();
     const lightsOff = new Date(Date.parse(lightsOn) + 16 * 3_600_000).toISOString();
     runs.push({ actuatorId: "act-lights", actuatorKind: "lights", onFromUtc: lightsOn, toUtc: lightsOff, source: "schedule" });
     runs.push({ actuatorId: "act-exhaust", actuatorKind: "exhaust", onFromUtc: lightsOn, toUtc: lightsOff, source: "schedule" });

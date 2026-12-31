@@ -1,8 +1,9 @@
 import React, { useEffect, useRef } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
+import { groupedBarLayout } from "./barLayout";
 import { canvasPixelRatio, downsampleAligned } from "./downsample";
-import { ReportChartModel } from "./types";
+import { ChartSeries, ReportChartModel } from "./types";
 
 function sizeCanvas(canvas: HTMLCanvasElement, cssWidth: number, cssHeight: number): CanvasRenderingContext2D | null {
   const ratio = canvasPixelRatio();
@@ -102,6 +103,20 @@ function drawScatter(canvas: HTMLCanvasElement, chart: ReportChartModel): void {
   }
 }
 
+function pairedBarSlots(series: ChartSeries[]): Array<{ series: ChartSeries; previous: boolean }> {
+  const current = series.filter((item) => !item.previous && !item.id.endsWith("-prev"));
+  const previous = new Map(
+    series.filter((item) => item.previous || item.id.endsWith("-prev")).map((item) => [item.id.replace(/-prev$/, ""), item])
+  );
+  const slots: Array<{ series: ChartSeries; previous: boolean }> = [];
+  for (const item of current) {
+    slots.push({ series: item, previous: false });
+    const match = previous.get(item.id);
+    if (match) slots.push({ series: match, previous: true });
+  }
+  return slots;
+}
+
 function drawBars(canvas: HTMLCanvasElement, chart: ReportChartModel): void {
   const cssWidth = canvas.clientWidth || 640;
   const cssHeight = canvas.clientHeight || 240;
@@ -116,11 +131,8 @@ function drawBars(canvas: HTMLCanvasElement, chart: ReportChartModel): void {
   const plotW = Math.max(1, cssWidth - left - right);
   const plotH = Math.max(1, cssHeight - top - bottom);
   const categories = Math.max(chart.labels.length, ...chart.series.map((series) => series.values.length), 1);
-  const seriesCount = Math.max(chart.series.length, 1);
-  const groupW = plotW / categories;
-  const inner = groupW * 0.72;
-  const gap = Math.max(1, inner * 0.08);
-  const barW = Math.max(4, (inner - gap * (seriesCount - 1)) / seriesCount);
+  const slots = pairedBarSlots(chart.series);
+  const layout = groupedBarLayout(left, plotW, categories, slots.length);
   const yMin = leftAxis.min;
   const yMax = leftAxis.max === yMin ? yMin + 1 : leftAxis.max;
 
@@ -137,28 +149,40 @@ function drawBars(canvas: HTMLCanvasElement, chart: ReportChartModel): void {
     ctx.fillText(String(tick), left - 6, y + 4);
   }
 
-  chart.series.forEach((series, seriesIndex) => {
-    ctx.fillStyle = series.id.endsWith("-prev") ? `${series.color}99` : series.color;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(left, top, plotW, plotH);
+  ctx.clip();
+  slots.forEach((slot, slotIndex) => {
+    ctx.fillStyle = slot.series.color;
+    ctx.globalAlpha = slot.previous ? 0.35 : 1;
     for (let index = 0; index < categories; index++) {
-      const value = series.values[index];
+      const value = slot.series.values[index];
       if (value === null || value === undefined || Number.isNaN(value)) continue;
-      const groupX = left + index * groupW + (groupW - inner) / 2;
-      const x = groupX + seriesIndex * (barW + gap);
+      const x = layout.groupLeft(index) + slotIndex * (layout.slotW + layout.gap);
       const clamped = Math.max(yMin, Math.min(yMax, value));
       const y = top + plotH * (1 - (clamped - yMin) / (yMax - yMin));
       const zeroY = top + plotH * (1 - (Math.max(yMin, Math.min(yMax, 0)) - yMin) / (yMax - yMin));
       const barTop = Math.min(y, zeroY);
       const barH = Math.max(1, Math.abs(zeroY - y));
-      ctx.fillRect(x, barTop, barW, barH);
+      if (slot.previous) {
+        ctx.strokeStyle = slot.series.color;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x + 0.5, barTop + 0.5, Math.max(1, layout.slotW - 1), Math.max(1, barH - 1));
+        ctx.fillRect(x, barTop, layout.slotW, barH);
+      } else {
+        ctx.fillRect(x, barTop, layout.slotW, barH);
+      }
     }
   });
+  ctx.restore();
+  ctx.globalAlpha = 1;
 
   ctx.fillStyle = "#C3CCD8";
   ctx.textAlign = "center";
   chart.labels.forEach((label, index) => {
     if (chart.labels.length > 14 && index % 2 !== 0) return;
-    const x = left + index * groupW + groupW / 2;
-    ctx.fillText(label, x, cssHeight - 12);
+    ctx.fillText(label, layout.groupCenter(index), cssHeight - 12);
   });
 }
 

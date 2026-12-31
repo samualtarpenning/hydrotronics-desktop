@@ -272,6 +272,7 @@ export interface ChartSeries {
   values: Array<number | null>;
   kind?: "line" | "bar";
   dash?: boolean;
+  previous?: boolean;
 }
 
 export interface ChartBand {

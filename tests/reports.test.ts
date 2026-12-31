@@ -7,6 +7,7 @@ import { reportSupports } from "../src/reports/filters";
 import { buildReportFixtureBundle } from "../src/reports/fixtures";
 import { buildRange, formatCsvTimestamp, formatZonedHour } from "../src/reports/time";
 import { emptyBundle } from "../src/reports/reportsClient";
+import { groupedBarLayout, lastGroupRight } from "../src/reports/barLayout";
 import { downsampleAligned, downsampleMinMax } from "../src/reports/downsample";
 import { ReportFilters } from "../src/reports/types";
 import { formatClock } from "../src/utils/format";
@@ -114,8 +115,36 @@ describe("report viewer models", () => {
     expect(compared.chart.series.some((series) => series.dash && series.label.includes("previous"))).toBe(true);
     expect(compared.table.columns.at(-1)).toBe("vs previous");
     const runtime = buildReportView("R11", bundle, week, { ...filters, comparePrevious: true });
-    expect(runtime.chart.series.some((series) => series.id.endsWith("-prev"))).toBe(true);
-    expect(runtime.table.columns.at(-1)).toBe("vs previous");
+    expect(runtime.chart.series.some((series) => series.id.endsWith("-prev") && series.previous)).toBe(true);
+    expect(runtime.table.columns).toEqual(expect.arrayContaining(["Lights Δ", "Pump Δ", "Fan Δ", "Exhaust Δ"]));
+    expect(runtime.table.rows[0].slice(-4).every((item) => /h$/.test(item.text))).toBe(true);
+    expect(runtime.table.rows.at(-1)?.at(-4)?.text).toMatch(/h$/);
+  });
+
+  it("says when the previous period has no data instead of listing empty series", () => {
+    const emptyPrev = { ...bundle, runs: bundle.runs.filter((run) => run.onFromUtc >= "2026-12-24T06:00:00.000Z") };
+    const runtime = buildReportView("R11", emptyPrev, week, { ...filters, comparePrevious: true });
+    expect(runtime.chart.series.some((series) => series.id.endsWith("-prev"))).toBe(false);
+    expect(runtime.chart.legend.some((item) => item.label === "No data for previous week")).toBe(true);
+    expect(runtime.table.rows.every((row) => row.slice(-4).every((item) => item.text === "—"))).toBe(true);
+  });
+
+  it("keeps grouped bar groups inside the plot after half-group padding", () => {
+    const layout = groupedBarLayout(48, 800, 7, 8);
+    expect(layout.groupLeft(0)).toBeGreaterThan(48);
+    expect(lastGroupRight(layout, 7)).toBeLessThan(48 + 800);
+    expect(layout.groupCenter(6)).toBeLessThan(48 + 800);
+  });
+
+  it("uses signed compare deltas on the other grouped reports", () => {
+    const cycles = buildReportView("R12", bundle, week, { ...filters, comparePrevious: true });
+    const categories = buildReportView("R19", bundle, week, { ...filters, comparePrevious: true });
+    const ack = buildReportView("R20", bundle, week, { ...filters, comparePrevious: true });
+    const uptime = buildReportView("R21", bundle, week, { ...filters, comparePrevious: true });
+    expect(cycles.table.columns.at(-1)).toBe("Δ cycles");
+    expect(categories.table.columns.at(-1)).toBe("Δ total");
+    expect(ack.table.footnote).toMatch(/previous/i);
+    expect(uptime.chart.series.some((series) => series.dash && series.label.includes("previous"))).toBe(true);
   });
 
   it("opens needs-data reports to the catalog missing reason", () => {

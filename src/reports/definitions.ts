@@ -777,14 +777,22 @@ function buildAirQualityTrend(bundle: ReportBundle, range: ReportRange): ReportV
   };
 }
 
+function dayHasRuns(bundle: ReportBundle, fromUtc: string, toUtc: string): boolean {
+  const start = new Date(fromUtc).getTime();
+  const end = new Date(toUtc).getTime();
+  return bundle.runs.some((run) => new Date(run.toUtc).getTime() > start && new Date(run.onFromUtc).getTime() < end);
+}
+
 function relayDayRows(bundle: ReportBundle, range: ReportRange) {
   const days = enumerateDays(range.fromUtc, range.toUtc, bundle.timezone);
   return days.map((day) => {
     const bounds = dayBounds(day, bundle.timezone, range);
+    const recorded = dayHasRuns(bundle, bounds.from, bounds.to);
     return {
       day,
-      hours: RELAYS.map((relay) => runtimeHours(bundle.runs, bounds.from, bounds.to, relay.kind)),
-      cycles: RELAYS.map((relay) => cycleCount(bundle.runs, bounds.from, bounds.to, relay.kind)),
+      recorded,
+      hours: RELAYS.map((relay) => (recorded ? runtimeHours(bundle.runs, bounds.from, bounds.to, relay.kind) : null)),
+      cycles: RELAYS.map((relay) => (recorded ? cycleCount(bundle.runs, bounds.from, bounds.to, relay.kind) : null)),
     };
   });
 }
@@ -803,7 +811,11 @@ function buildR11(bundle: ReportBundle, range: ReportRange, filters: ReportFilte
     limitation: null,
     empty: null,
     kpis: relays.map((relay, index) =>
-      kpi(relay.label, formatHours(mean(rows.map((row) => row.hours[index]))), "Mean hours on / day")
+      kpi(
+        relay.label,
+        formatHours(mean(rows.map((row) => row.hours[index]).filter((value): value is number => value !== null))),
+        "Mean hours on / day"
+      )
     ),
     chart: barChart(
       "Hours on per relay per day",
@@ -820,10 +832,10 @@ function buildR11(bundle: ReportBundle, range: ReportRange, filters: ReportFilte
     table: {
       title: "Runtime",
       columns: ["Day", ...relays.map((relay) => `${relay.label} h`)],
-      rows: rows.map((row) => [cell(row.day), ...row.hours.map((value) => cell(value.toFixed(2)))]),
+      rows: rows.map((row) => [cell(row.day), ...row.hours.map((value) => cell(value === null ? "—" : value.toFixed(2)))]),
     },
     csvHeaders: ["day", ...relays.map((relay) => `${relay.kind}H`)],
-    csvRows: rows.map((row) => [row.day, ...row.hours.map((value) => value.toFixed(3))]),
+    csvRows: rows.map((row) => [row.day, ...row.hours.map((value) => (value === null ? "" : value.toFixed(3)))]),
     defaultMode: "week",
   };
 }
@@ -835,7 +847,9 @@ function buildR12(bundle: ReportBundle, range: ReportRange, filters: ReportFilte
     day: row.day,
     cycles: relays.map((relay) => row.cycles[RELAYS.findIndex((item) => item.kind === relay.kind)]),
   }));
-  const totals = relays.map((_, index) => rows.reduce((sum, row) => sum + row.cycles[index], 0));
+  const totals = relays.map((_, index) =>
+    rows.reduce((sum, row) => sum + (row.cycles[index] ?? 0), 0)
+  );
   return {
     id: "R12",
     title: REPORT_BY_ID.R12.title,
@@ -854,7 +868,7 @@ function buildR12(bundle: ReportBundle, range: ReportRange, filters: ReportFilte
         axis: "left" as const,
         values: rows.map((row) => row.cycles[index]),
       })),
-      { min: 0, max: Math.max(10, ...rows.flatMap((row) => row.cycles)), ticks: [0, 2, 4, 6, 8, 10], unit: "cycles" }
+      { min: 0, max: Math.max(10, ...rows.flatMap((row) => row.cycles.filter((value): value is number => value !== null))), ticks: [0, 2, 4, 6, 8, 10], unit: "cycles" }
     ),
     table: {
       title: "Cycles",
@@ -866,7 +880,7 @@ function buildR12(bundle: ReportBundle, range: ReportRange, filters: ReportFilte
       ]),
     },
     csvHeaders: ["day", ...relays.map((relay) => relay.kind)],
-    csvRows: rows.map((row) => [row.day, ...row.cycles.map(String)]),
+    csvRows: rows.map((row) => [row.day, ...row.cycles.map((value) => (value === null ? "" : String(value)))]),
     defaultMode: "week",
   };
 }
@@ -2075,15 +2089,61 @@ function localizeCsv(view: ReportViewModel, timeZone: string): ReportViewModel {
 
 function alignValues(values: Array<number | null>, length: number): Array<number | null> {
   if (values.length === length) return values;
-  if (values.length > length) return values.slice(values.length - length);
-  return [...Array.from({ length: length - values.length }, () => null), ...values];
+  if (values.length > length) return values.slice(0, length);
+  return [...values, ...Array.from({ length: length - values.length }, () => null)];
 }
 
-function applyComparison(current: ReportViewModel, previous: ReportViewModel): ReportViewModel {
+function seriesHasValues(series: ReportChartModel["series"]): boolean {
+  return series.some((item) => item.values.some((value) => value !== null && Number.isFinite(value)));
+}
+
+function parseMetric(text: string | undefined): number | null {
+  if (!text || text === "—") return null;
+  const match = text.replace(/,/g, "").match(/-?\d+(?:\.\d+)?/);
+  if (!match) return null;
+  const value = Number(match[0]);
+  return Number.isFinite(value) ? value : null;
+}
+
+function formatDelta(current: number | null, previous: number | null, unit: string, digits = 1): string {
+  if (current === null || previous === null) return "—";
+  const delta = current - previous;
+  const sign = delta < 0 ? "−" : "+";
+  return `${sign}${Math.abs(delta).toFixed(digits)}${unit ? ` ${unit}` : ""}`;
+}
+
+function previousPeriodLabel(range: ReportRange): string {
+  if (range.mode === "week") return "No data for previous week";
+  if (range.mode === "day") return "No data for previous day";
+  return "No data for previous period";
+}
+
+function applyRelayDeltas(current: ReportViewModel, previous: ReportViewModel, unit: string): ReportViewModel["table"] {
+  const relayColumns = current.table.columns.slice(1);
+  return {
+    ...current.table,
+    columns: [...current.table.columns, ...relayColumns.map((column) => `${column.replace(/ h$/, "")} Δ`)],
+    rows: current.table.rows.map((row, index) => {
+      const prev = previous.table.rows[index];
+      return [
+        ...row,
+        ...relayColumns.map((_, relayIndex) => {
+          const delta = formatDelta(parseMetric(row[relayIndex + 1]?.text), parseMetric(prev?.[relayIndex + 1]?.text), unit);
+          return cell(delta, delta === "—" ? "mut" : undefined);
+        }),
+      ];
+    }),
+  };
+}
+
+function applyComparison(current: ReportViewModel, previous: ReportViewModel, range: ReportRange): ReportViewModel {
   const length = Math.max(current.chart.labels.length, ...current.chart.series.map((series) => series.values.length), 0);
+  const previousHasData = seriesHasValues(previous.chart.series);
   const series = [...current.chart.series];
   const legend = [...current.chart.legend];
-  if (current.chart.kind === "line" || current.chart.kind === "bar") {
+  if (!previousHasData) {
+    legend.push({ label: previousPeriodLabel(range), color: "#7A8596", kind: "line" });
+  } else if (current.chart.kind === "line" || current.chart.kind === "bar") {
     for (const item of previous.chart.series) {
       series.push({
         ...item,
@@ -2091,27 +2151,63 @@ function applyComparison(current: ReportViewModel, previous: ReportViewModel): R
         label: `${item.label} · previous`,
         values: alignValues(item.values, length || item.values.length),
         dash: current.chart.kind === "line",
+        previous: true,
       });
       legend.push({ label: `${item.label} · previous`, color: item.color, kind: "line" });
     }
   }
-  const rows = current.table.rows.map((row, index) => {
-    const prev = previous.table.rows[index];
-    const currentNum = Number(String(row[1]?.text ?? "").replace(/[^\d.-]/g, ""));
-    const prevNum = Number(String(prev?.[1]?.text ?? "").replace(/[^\d.-]/g, ""));
-    const delta =
-      Number.isFinite(currentNum) && Number.isFinite(prevNum) ? (currentNum - prevNum).toFixed(1) : "—";
-    if (row.length < current.table.columns.length) return row;
-    return [...row, cell(delta, delta === "—" ? "mut" : undefined)];
-  });
+
+  let table = current.table;
+  if (current.id === "R11") {
+    table = applyRelayDeltas(current, previous, "h");
+  } else if (current.id === "R12") {
+    table = {
+      ...current.table,
+      columns: [...current.table.columns, "Δ cycles"],
+      rows: current.table.rows.map((row, index) => {
+        const delta = formatDelta(parseMetric(row[1]?.text), parseMetric(previous.table.rows[index]?.[1]?.text), "", 0);
+        return [...row, cell(delta, delta === "—" ? "mut" : undefined)];
+      }),
+    };
+  } else if (current.id === "R19") {
+    table = {
+      ...current.table,
+      columns: [...current.table.columns, "Δ total"],
+      rows: current.table.rows.map((row, index) => {
+        const delta = formatDelta(parseMetric(row.at(-1)?.text), parseMetric(previous.table.rows[index]?.at(-1)?.text), "", 0);
+        return [...row, cell(delta, delta === "—" ? "mut" : undefined)];
+      }),
+    };
+  } else if (current.id === "R20") {
+    const currentMedian = parseMetric(current.kpis[0]?.value);
+    const previousMedian = parseMetric(previous.kpis[0]?.value);
+    const delta = formatDelta(currentMedian, previousMedian, "min", 0);
+    table = {
+      ...current.table,
+      footnote: previousHasData ? `Median vs previous period: ${delta}` : previousPeriodLabel(range),
+    };
+  } else if (current.id === "R21") {
+    table = {
+      ...current.table,
+      footnote: previousHasData ? "Chart compares daily uptime with the previous period." : previousPeriodLabel(range),
+    };
+  } else if (current.table.columns.length > 1) {
+    table = {
+      ...current.table,
+      columns: [...current.table.columns, "vs previous"],
+      rows: current.table.rows.map((row, index) => {
+        if (row.length < current.table.columns.length) return row;
+        const prev = previous.table.rows[index];
+        const delta = formatDelta(parseMetric(row[1]?.text), parseMetric(prev?.[1]?.text), "");
+        return [...row, cell(delta, delta === "—" ? "mut" : undefined)];
+      }),
+    };
+  }
+
   return {
     ...current,
     chart: { ...current.chart, series, legend },
-    table: {
-      ...current.table,
-      columns: [...current.table.columns, "vs previous"],
-      rows,
-    },
+    table,
   };
 }
 
@@ -2189,5 +2285,5 @@ export function buildReportView(
     bundle.timezone
   );
   if (previous.empty) return current;
-  return applyComparison(current, previous);
+  return applyComparison(current, previous, range);
 }
