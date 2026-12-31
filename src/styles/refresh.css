@@ -566,17 +566,12 @@
 .trends-chart-card {
   display: flex;
   flex-direction: column;
-  padding: calc(16px * var(--s)) calc(18px * var(--s)) calc(12px * var(--s));
+  padding: calc(12px * var(--s)) calc(18px * var(--s)) calc(12px * var(--s));
   min-height: 0;
-}
-.trends-chart-head h2 {
-  font-size: calc(20px * var(--s));
-  font-weight: 650;
 }
 .trends-chart-sub {
   font-size: calc(13.5px * var(--s));
   color: #7a8596;
-  margin-top: calc(3px * var(--s));
   font-weight: 500;
 }
 .trends-legend {

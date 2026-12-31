@@ -19,6 +19,7 @@ const SCREEN_TITLES: Record<ScreenId, string> = {
 export const Header: React.FC = () => {
   const { screen, serverClock, serverTimeZone, availableUpdateCount, universalServerVersion, setScreen } = useApp();
   const versionLabel = formatUniversalVersion(universalServerVersion);
+  const serverVersionLabel = `Server version ${versionLabel}`;
   const updateWord = availableUpdateCount === 1 ? "update" : "updates";
 
   return (
@@ -31,8 +32,8 @@ export const Header: React.FC = () => {
           <button
             type="button"
             className="header-pill version num has-updates"
-            aria-label={`${versionLabel}, ${availableUpdateCount} ${updateWord} available. Open Updates`}
-            title="Open Updates"
+            aria-label={`${serverVersionLabel}, ${availableUpdateCount} ${updateWord} available. Open Updates`}
+            title={serverVersionLabel}
             onClick={() => setScreen("updates")}
           >
             <span>{versionLabel}</span>
@@ -42,7 +43,9 @@ export const Header: React.FC = () => {
             </span>
           </button>
         ) : (
-          <div className="header-pill version num">{versionLabel}</div>
+          <div className="header-pill version num" title={serverVersionLabel} aria-label={serverVersionLabel}>
+            {versionLabel}
+          </div>
         )}
 
         <div className="header-divider" />

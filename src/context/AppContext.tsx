@@ -189,6 +189,7 @@ export interface AppContextValue {
   desktopUpdate: DesktopUpdateStatus;
   availableUpdateCount: number;
   universalServerVersion: string | null;
+  desktopAppVersion: string;
   relayUpdating: boolean;
   focusUpdateTarget: string | null;
   setFocusUpdateTarget: (target: string | null) => void;
@@ -327,6 +328,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     hasApiKey: false,
   });
   const [configReady, setConfigReady] = useState(demoMode);
+  const [desktopAppVersion, setDesktopAppVersion] = useState(APP_VERSION);
 
   const [signalRState, setSignalRState] = useState<SignalRState>(
     demoMode ? demoLiveState(init.conn) : "Connecting"
@@ -667,6 +669,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setConfig(cfg);
       setConfigReady(true);
     };
+
+    if (window.hydrotronics?.getAppVersion) {
+      void window.hydrotronics.getAppVersion().then((version) => {
+        if (!cancelled && version) setDesktopAppVersion(version);
+      });
+    }
 
     if (window.hydrotronics?.getConfig) {
       void window.hydrotronics.getConfig().then(applyConfig);
@@ -1308,6 +1316,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     desktopUpdate: updates.desktopUpdate,
     availableUpdateCount: updates.availableUpdateCount,
     universalServerVersion,
+    desktopAppVersion,
     relayUpdating: updates.relayUpdating,
     focusUpdateTarget: updates.focusUpdateTarget ?? init.focusTarget,
     setFocusUpdateTarget: updates.setFocusUpdateTarget,

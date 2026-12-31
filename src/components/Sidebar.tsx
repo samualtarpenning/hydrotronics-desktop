@@ -66,7 +66,7 @@ export const Sidebar: React.FC = () => {
     setScreen,
     activeUnackCount,
     availableUpdateCount,
-    universalServerVersion,
+    desktopAppVersion,
   } = useApp();
 
   return (
@@ -119,7 +119,7 @@ export const Sidebar: React.FC = () => {
       </nav>
 
       <div className="sidebar-footnote">
-        Hydrotronics · {formatUniversalVersion(universalServerVersion)}
+        Desktop {formatUniversalVersion(desktopAppVersion)}
       </div>
     </aside>
   );

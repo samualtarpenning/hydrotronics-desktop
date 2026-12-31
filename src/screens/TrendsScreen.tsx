@@ -304,17 +304,13 @@ export const TrendsScreen: React.FC = () => {
       </div>
 
       <div className="trends-main">
-        <section className="card trends-chart-card">
+        <section
+          className="card trends-chart-card"
+          aria-label={`${selected.map((id) => TREND_METRICS[id].label).join(", ") || "Trends"} · ${timeWindow.label}`}
+        >
           <div className="trends-chart-head">
-            <div>
-              <h2>
-                {selected.map((id) => TREND_METRICS[id].label).join(", ") || "Trends"} · {timeWindow.label}
-              </h2>
-              <div className="trends-chart-sub num">
-                {formatDateTime(timeWindow.from, serverTimeZone)} → {formatDateTime(timeWindow.to, serverTimeZone)} ·{" "}
-                {resolution === "raw" ? "raw 5 min" : resolution === "daily" ? "daily averages" : "hourly averages"} · shaded =
-                lights off · Humidity target band
-              </div>
+            <div className="trends-chart-sub num">
+              {formatDateTime(timeWindow.from, serverTimeZone)} → {formatDateTime(timeWindow.to, serverTimeZone)}
             </div>
             <div className="trends-legend">
               <span>

@@ -183,6 +183,7 @@ export const SystemScreen: React.FC = () => {
     setScreen,
     setFocusUpdateTarget,
     universalServerVersion,
+    desktopAppVersion,
   } = useApp();
 
   const openUpdates = (target: string) => {
@@ -328,6 +329,7 @@ export const SystemScreen: React.FC = () => {
             <div className="sys-hero-title num">{versionHero}</div>
             {buildMeta && <span className="sys-build-chip">build {buildMeta}</span>}
           </div>
+          <KvRow label="Desktop app" value={`v${desktopAppVersion.replace(/^v/i, "")}`} />
           <KvRow label="Uptime" value={formatUptime(uptimeSeconds)} />
           <KvRow label="Started" value={formatStartedAt(started, timezone)} />
           <button

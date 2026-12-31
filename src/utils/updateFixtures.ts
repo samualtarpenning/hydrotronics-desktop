@@ -102,8 +102,8 @@ export const DEMO_UPDATE_INVENTORY_AVAILABLE: UpdateInventoryDto = {
     target({
       target: "desktop",
       displayName: "This desktop app",
-      currentVersion: "1.0.0",
-      availableVersion: "1.0.0",
+      currentVersion: "1.1.0",
+      availableVersion: "1.1.0",
       updateState: "up-to-date",
       managedByServer: false,
     }),
@@ -270,8 +270,8 @@ export const DEMO_UPDATE_INVENTORY_RESULT: UpdateInventoryDto = {
     target({
       target: "desktop",
       displayName: "This desktop app",
-      currentVersion: "1.0.0",
-      availableVersion: "1.1.0",
+      currentVersion: "1.1.0",
+      availableVersion: "1.2.0",
       updateState: "available",
       managedByServer: false,
       sizeBytes: 98765432,
@@ -295,8 +295,8 @@ export const DEMO_UPDATE_INVENTORY_RESULT: UpdateInventoryDto = {
 
 export const DEMO_DESKTOP_READY: DesktopUpdateStatus = {
   state: "ready",
-  currentVersion: "1.0.0",
-  availableVersion: "1.1.0",
+  currentVersion: "1.1.0",
+  availableVersion: "1.2.0",
   percent: 100,
   releaseNotes: "Updates center",
   errorCode: null,
@@ -355,7 +355,7 @@ export const DEMO_UPDATE_INVENTORY_UNSUPPORTED: UpdateInventoryDto = {
     target({
       target: "desktop",
       displayName: "This desktop app",
-      currentVersion: "1.0.0",
+      currentVersion: "1.1.0",
       updateState: "up-to-date",
       managedByServer: false,
     }),
