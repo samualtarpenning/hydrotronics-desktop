@@ -5,7 +5,7 @@ import { toFriendlyError } from "../utils/friendlyError";
 import { disabledControlTooltip } from "../utils/connectionStatus";
 
 export const AlarmsScreen: React.FC = () => {
-  const { demoMode, api, alerts, setAlerts, refreshAlerts, controlsPaused, connectionStatus } = useApp();
+  const { demoMode, api, alerts, setAlerts, refreshAlerts, controlsPaused, connectionStatus, serverTimeZone } = useApp();
   const [tab, setTab] = useState<"active" | "history">("active");
   const [ackError, setAckError] = useState<string | null>(null);
   const disabled = controlsPaused;
@@ -139,7 +139,7 @@ export const AlarmsScreen: React.FC = () => {
                     {a.message}
                   </div>
                   <div className="ter num" style={{ fontSize: 12, marginTop: 4 }}>
-                    {formatShortDate(dt)} · {formatClock(dt)}
+                    {formatShortDate(dt, serverTimeZone)} · {formatClock(dt, false, serverTimeZone)}
                     {a.acknowledgedAtUtc ? " · Acknowledged" : ""}
                   </div>
                 </div>

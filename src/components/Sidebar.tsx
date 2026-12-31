@@ -8,7 +8,6 @@ import {
   HomeIcon,
   ReportsIcon,
   SettingsIcon,
-  SproutIcon,
   SystemIcon,
   TimersIcon,
   TrendsIcon,
@@ -69,19 +68,19 @@ export const Sidebar: React.FC = () => {
     setScreen,
     activeUnackCount,
     availableUpdateCount,
-    universalServerVersion,
+    desktopAppVersion,
   } = useApp();
 
   return (
     <aside className="sidebar">
       <div className="brand-block">
-        <div className="brand-mark">
-          <SproutIcon size={21} color="#2F9BFF" />
-        </div>
-        <div>
-          <div className="brand-title">Hydrotronics</div>
-          <div className="brand-sub">Desktop · Remote</div>
-        </div>
+        <img
+          className="brand-mark-img"
+          src="./brand/hydrotronics-mark.svg"
+          alt="Hydrotronics"
+          role="img"
+          aria-label="Hydrotronics"
+        />
       </div>
 
       <nav className="nav-list" aria-label="Main navigation">
@@ -122,7 +121,7 @@ export const Sidebar: React.FC = () => {
       </nav>
 
       <div className="sidebar-footnote">
-        Hydrotronics · {formatUniversalVersion(universalServerVersion)}
+        Desktop {formatUniversalVersion(desktopAppVersion)}
       </div>
     </aside>
   );

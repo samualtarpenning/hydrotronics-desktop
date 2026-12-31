@@ -7,7 +7,7 @@ import {
   UpdateTargetDto,
 } from "../types/api";
 
-export const APP_VERSION = "1.0.0";
+export const APP_VERSION = "1.1.0";
 
 export const DEFAULT_UPDATE_SETTINGS: UpdateSettingsDto = {
   autoCheck: "daily",

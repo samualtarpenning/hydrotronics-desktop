@@ -1,11 +1,13 @@
-import React from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useApp } from "../context/AppContext";
-import { DashboardMetricDto } from "../types/api";
-import { celsiusToFahrenheit, formatClock, formatTempF } from "../utils/format";
+import { DashboardMetricDto, HistoryPointDto } from "../types/api";
+import { formatClock, formatTempF } from "../utils/format";
 import { canonicalMetric, isMetricInstalled } from "../utils/readingsNormalize";
 import { isLightsKind, sortActuatorsByRelayIndex } from "../utils/actuators";
 import { ExhaustIcon, FanIcon, LightsIcon, PumpIcon } from "../components/Icons";
 import { PendingChip, RelayProgressLine } from "../components/RelayPending";
+import { Sparkline } from "../components/Sparkline";
+import { DayCells } from "../components/DayCells";
 import {
   commandFor,
   homePendingLine,
@@ -13,52 +15,29 @@ import {
   isPendingCommand,
   pendingChipLabel,
 } from "../utils/relayCommand";
+import {
+  cellsFromDashboardDays,
+  cellsFromHistory,
+  formatTargetLine,
+  isPhFault,
+  metricStatusView,
+  sparkValues,
+} from "../utils/homeMetrics";
+import { DEMO_HISTORY, DEMO_REFRESH_HISTORY } from "../utils/demoData";
+import { toIsoDate } from "../utils/format";
 
 function findMetric(metrics: DashboardMetricDto[], name: string): DashboardMetricDto | undefined {
   const key = canonicalMetric(name);
   return metrics.find((item) => canonicalMetric(item.metric) === key);
 }
 
-function formatBound(value: number | null | undefined, temperature: boolean): string | null {
-  if (value == null || !Number.isFinite(value)) return null;
-  return temperature ? celsiusToFahrenheit(value).toFixed(0) : String(value);
-}
-
-function targetText(
-  metric: DashboardMetricDto | undefined,
-  fallback: string,
-  unit: string,
-  temperature = false
-): string {
-  const low = formatBound(metric?.rangeLow, temperature);
-  const high = formatBound(metric?.rangeHigh, temperature);
-  if (low && high) return `Target ${low}–${high} ${unit}`;
-  if (metric?.target != null) {
-    const target = formatBound(metric.target, temperature);
-    return target ? `Target ${target} ${unit}` : fallback;
-  }
-  return fallback;
-}
-
-function statusFromMetric(
-  metric: DashboardMetricDto | undefined,
-  hasValue: boolean,
-  fallbackOk: string
-): { status: string; statusClass: string } {
-  const raw = metric?.status?.trim();
-  if (raw) {
-    const lower = raw.toLowerCase();
-    if (lower === "ok" || lower === "normal" || lower === "within") {
-      return { status: "OK", statusClass: "ok" };
-    }
-    if (lower.includes("crit")) return { status: raw.toUpperCase(), statusClass: "danger" };
-    if (lower.includes("warn") || lower === "high" || lower === "low") {
-      return { status: raw.toUpperCase(), statusClass: "amber" };
-    }
-    return { status: raw, statusClass: "ter" };
-  }
-  if (!hasValue) return { status: "Offline", statusClass: "ter" };
-  return { status: fallbackOk, statusClass: fallbackOk === "OK" ? "ok" : "amber" };
+function WarnTriangle() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round">
+      <path d="M12 3 2.5 20h19z" />
+      <path d="M12 9.5v4.5M12 17h.01" />
+    </svg>
+  );
 }
 
 export const HomeScreen: React.FC = () => {
@@ -71,7 +50,58 @@ export const HomeScreen: React.FC = () => {
     connectionStatus,
     relayCommands,
     relayAnnouncement,
+    demoMode,
+    api,
+    serverTimeZone,
   } = useApp();
+
+  const [history, setHistory] = useState<Record<string, HistoryPointDto[]>>({});
+  const [history14, setHistory14] = useState<Record<string, HistoryPointDto[]>>({});
+
+  useEffect(() => {
+    if (demoMode) {
+      const shot = new URLSearchParams(window.location.search).get("shot");
+      const refresh = shot === "refresh" || shot === "perf";
+      const source = refresh ? DEMO_REFRESH_HISTORY : DEMO_HISTORY;
+      setHistory({
+        temperature: source.airTempC,
+        humidity: source.humidityPct,
+        vpd: source.vpdKpa,
+        ph: source.ph,
+      });
+      setHistory14({
+        temperature: source.airTempC,
+        humidity: source.humidityPct,
+        vpd: source.vpdKpa,
+        ph: source.ph,
+      });
+      return;
+    }
+    let cancelled = false;
+    const metrics = ["temperature", "humidity", "vpd", "ph"] as const;
+    void Promise.all(
+      metrics.map(async (metric) => {
+        const [day, fortnight] = await Promise.all([
+          api.getHistory(metric, 24).catch(() => [] as HistoryPointDto[]),
+          api.getHistory(metric, 24 * 14, { bucket: "hour" }).catch(() => [] as HistoryPointDto[]),
+        ]);
+        return { metric, day, fortnight };
+      })
+    ).then((rows) => {
+      if (cancelled) return;
+      const next24: Record<string, HistoryPointDto[]> = {};
+      const next14: Record<string, HistoryPointDto[]> = {};
+      for (const row of rows) {
+        next24[row.metric] = row.day;
+        next14[row.metric] = row.fortnight;
+      }
+      setHistory(next24);
+      setHistory14(next14);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [demoMode, api]);
 
   const tempMetric = findMetric(dashboardMetrics, "temperature");
   const humMetric = findMetric(dashboardMetrics, "humidity");
@@ -86,95 +116,139 @@ export const HomeScreen: React.FC = () => {
   const phInstalled = phMetric ? phMetric.installed : isMetricInstalled(readings, "ph", true);
   const aqInstalled = aqMetric ? aqMetric.installed : isMetricInstalled(readings, "airQuality", true);
   const ecInstalled = ecMetric ? ecMetric.installed : isMetricInstalled(readings, "ec", readings.ecMsCm != null);
+  const waterInstalled = isMetricInstalled(readings, "waterTemp", readings.waterTempC != null);
+  const co2Installed = Boolean(readings.installed && readings.installed.co2);
+  const reservoirInstalled = Boolean(readings.installed && (readings.installed.reservoir || readings.installed.level));
 
-  const humHighBound = humMetric?.warnHigh ?? humMetric?.rangeHigh ?? 70;
-  const humHigh = (readings.humidityPct ?? 0) > humHighBound;
+  const phQuality = readings.byMetric?.ph?.quality ?? phMetric?.quality;
+  const phFault = isPhFault({
+    installed: phInstalled,
+    value: readings.ph,
+    status: phMetric?.status,
+    quality: phQuality,
+  });
+
+  const today = toIsoDate(serverClock, serverTimeZone);
+
+  const tiles = useMemo(() => {
+    const make = (
+      key: string,
+      label: string,
+      installed: boolean,
+      valueText: string,
+      unit: string,
+      metric: DashboardMetricDto | undefined,
+      fallbackTarget: string,
+      temperature: boolean,
+      color: string,
+      fault = false
+    ) => {
+      const hasValue = installed && !fault && valueText !== "—" && valueText !== "Not installed";
+      const status = !installed
+        ? { status: "Not installed", chipClass: "ter" as const, pill: false, triangle: false, tileClass: "" as const }
+        : metricStatusView(metric, hasValue, fault);
+      const spark = sparkValues(history[key] ?? [], temperature);
+      const bandLow = temperature && metric?.rangeLow != null ? metric.rangeLow * (9 / 5) + 32 : metric?.rangeLow;
+      const bandHigh = temperature && metric?.rangeHigh != null ? metric.rangeHigh * (9 / 5) + 32 : metric?.rangeHigh;
+      const cells =
+        metric?.days && metric.days.length > 0
+          ? cellsFromDashboardDays(metric.days, today)
+          : cellsFromHistory(history14[key] ?? [], serverClock, {
+              rangeLow: metric?.rangeLow,
+              rangeHigh: metric?.rangeHigh,
+              warnLow: metric?.warnLow,
+              warnHigh: metric?.warnHigh,
+              critLow: metric?.critLow,
+              critHigh: metric?.critHigh,
+            });
+      return {
+        key,
+        label,
+        installed,
+        valueText: !installed ? "Not installed" : fault ? "—" : valueText,
+        unit: installed ? unit : "",
+        target: installed ? formatTargetLine(metric, fallbackTarget, unit, temperature) : "Sensor not installed",
+        status,
+        spark: fault ? [] : spark,
+        color,
+        bandLow: bandLow ?? null,
+        bandHigh: bandHigh ?? null,
+        cells,
+      };
+    };
+
+    return [
+      make(
+        "temperature",
+        "Air temp",
+        tempInstalled,
+        formatTempF(readings.airTempC),
+        "°F",
+        tempMetric,
+        "Target 68–75 °F",
+        true,
+        "#FF9F0A"
+      ),
+      make(
+        "humidity",
+        "Humidity",
+        humInstalled,
+        readings.humidityPct != null ? Math.round(readings.humidityPct).toString() : "—",
+        "%",
+        humMetric,
+        "Target 50–70 %",
+        false,
+        "#5AC8FA"
+      ),
+      make(
+        "vpd",
+        "VPD",
+        vpdInstalled,
+        readings.vpdKpa != null ? readings.vpdKpa.toFixed(2) : "—",
+        "kPa",
+        vpdMetric,
+        "Target 0.8–1.2 kPa",
+        false,
+        "#BF5AF2"
+      ),
+      make(
+        "ph",
+        "pH",
+        phInstalled,
+        readings.ph != null ? readings.ph.toFixed(1) : "—",
+        "pH",
+        phMetric,
+        "Target 5.5–6 pH",
+        false,
+        "#8A95A6",
+        phFault
+      ),
+    ];
+  }, [
+    history,
+    history14,
+    tempInstalled,
+    humInstalled,
+    vpdInstalled,
+    phInstalled,
+    readings,
+    tempMetric,
+    humMetric,
+    vpdMetric,
+    phMetric,
+    phFault,
+    today,
+    serverClock,
+  ]);
+
+  const aqValue =
+    readings.airQualitySmoothed != null
+      ? Math.round(readings.airQualitySmoothed).toString()
+      : readings.airQualityRaw != null
+        ? Math.round(readings.airQualityRaw).toString()
+        : "—";
   const aqAdvisory = readings.airQualityAdvisoryState ?? aqMetric?.advisoryState ?? "Normal";
   const aqPct = readings.airQualityPercentOfBaseline ?? aqMetric?.percentOfBaseline;
-
-  const tempStatus = statusFromMetric(tempMetric, readings.airTempC != null, "OK");
-  const humStatus = statusFromMetric(humMetric, readings.humidityPct != null, humHigh ? "HIGH" : "OK");
-  const vpdStatus = statusFromMetric(vpdMetric, readings.vpdKpa != null, "OK");
-  const phStatus = statusFromMetric(phMetric, readings.ph != null, "OK");
-
-  const metricCards = [
-    {
-      label: "Air temp",
-      value: tempInstalled ? formatTempF(readings.airTempC) : "Not installed",
-      unit: tempInstalled ? "°F" : "",
-      status: tempInstalled ? tempStatus.status : "Not installed",
-      statusClass: tempInstalled ? tempStatus.statusClass : "ter",
-      sub: tempInstalled ? `${targetText(tempMetric, "Target 65–75 °F · Fruiting", "°F", true)}` : "Sensor not installed",
-      installed: tempInstalled,
-    },
-    {
-      label: "Humidity",
-      value: !humInstalled
-        ? "Not installed"
-        : readings.humidityPct != null
-          ? Math.round(readings.humidityPct).toString()
-          : "—",
-      unit: humInstalled ? "%" : "",
-      status: humInstalled ? humStatus.status : "Not installed",
-      statusClass: humInstalled ? humStatus.statusClass : "ter",
-      sub: humInstalled ? targetText(humMetric, "Target 50–70 % · Fruiting", "%") : "Sensor not installed",
-      installed: humInstalled,
-    },
-    {
-      label: "VPD",
-      value: !vpdInstalled ? "Not installed" : readings.vpdKpa != null ? readings.vpdKpa.toFixed(2) : "—",
-      unit: vpdInstalled ? "kPa" : "",
-      status: vpdInstalled ? vpdStatus.status : "Not installed",
-      statusClass: vpdInstalled ? vpdStatus.statusClass : "ter",
-      sub: vpdInstalled ? targetText(vpdMetric, "Target 0.5–1.1 kPa", "kPa") : "Sensor not installed",
-      installed: vpdInstalled,
-    },
-    {
-      label: "pH",
-      value: !phInstalled ? "Not installed" : readings.ph != null ? readings.ph.toFixed(1) : "—",
-      unit: phInstalled ? "pH" : "",
-      status: phInstalled ? phStatus.status : "Not installed",
-      statusClass: phInstalled ? phStatus.statusClass : "ter",
-      sub: phInstalled ? targetText(phMetric, "Target 5.5–6.2 pH", "pH") : "Sensor not installed",
-      installed: phInstalled,
-    },
-    {
-      label: "Air quality (MQ135)",
-      value: !aqInstalled
-        ? "Not installed"
-        : readings.airQualitySmoothed != null
-          ? Math.round(readings.airQualitySmoothed).toString()
-          : readings.airQualityRaw != null
-            ? Math.round(readings.airQualityRaw).toString()
-            : "—",
-      unit: aqInstalled ? (aqPct != null ? `(${aqPct.toFixed(0)}% vs 24h)` : "idx") : "",
-      status: aqInstalled ? aqAdvisory : "Not installed",
-      statusClass: !aqInstalled
-        ? "ter"
-        : aqAdvisory === "Elevated"
-          ? "amber"
-          : aqAdvisory === "Calibrating"
-            ? "acc"
-            : "ok",
-      sub: !aqInstalled
-        ? "Sensor not installed"
-        : readings.airQualityBaseline24h != null
-          ? `5m median · 24h base ${Math.round(readings.airQualityBaseline24h)}`
-          : "5m rolling median",
-      installed: aqInstalled,
-    },
-    {
-      label: "EC / Water temp",
-      value: ecInstalled && readings.ecMsCm != null ? readings.ecMsCm.toFixed(2) : "Not installed",
-      unit: ecInstalled && readings.ecMsCm != null ? "mS/cm" : "",
-      status: ecInstalled && readings.ecMsCm != null ? "OK" : "Not installed",
-      statusClass: "ter",
-      sub: ecInstalled
-        ? targetText(ecMetric, "Optional reservoir probe", "mS/cm")
-        : "Optional reservoir probe",
-      installed: Boolean(ecInstalled && readings.ecMsCm != null),
-    },
-  ];
 
   const iconFor = (kind: string) => {
     if (isLightsKind(kind)) return LightsIcon;
@@ -186,108 +260,140 @@ export const HomeScreen: React.FC = () => {
   const relayCards = sortActuatorsByRelayIndex(actuators);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div className="home-page">
       <div className="sr-only" aria-live="polite">
         {relayAnnouncement}
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 14 }}>
-        {metricCards.map((c) => (
-          <section key={c.label} className="card" style={{ padding: 18 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span className="sec" style={{ fontSize: 13, fontWeight: 500 }}>
-                {c.label}
+
+      <div className="home-metrics">
+        {tiles.map((tile) => (
+          <section key={tile.key} className={`card home-metric ${tile.status.tileClass}`}>
+            <div className="home-metric-top">
+              <span className="home-metric-label">{tile.label}</span>
+              <span className={`home-chip ${tile.status.chipClass}${tile.status.pill ? " pill" : ""}`}>
+                {tile.status.triangle ? <WarnTriangle /> : tile.status.pill ? null : tile.status.chipClass === "ok" ? <i /> : null}
+                {tile.status.status}
               </span>
-              <span className={c.statusClass} style={{ fontSize: 12, fontWeight: 700 }}>
-                {c.status}
-              </span>
             </div>
-            <div
-              className={`num ${c.installed ? "" : "ter"}`}
-              style={{
-                fontSize: c.installed ? 32 : 20,
-                fontWeight: 600,
-                marginTop: 10,
-                minHeight: 40,
-                display: "flex",
-                alignItems: "baseline",
-                gap: 6,
-              }}
-            >
-              <span>{c.value}</span>
-              {c.unit && (
-                <span className="sec" style={{ fontSize: 14, fontWeight: 500 }}>
-                  {c.unit}
-                </span>
-              )}
+            <div className={`home-metric-val num${tile.installed && !phFaultOrNot(tile) ? "" : " muted"}`}>
+              <b>{tile.valueText}</b>
+              {tile.unit && <span>{tile.unit}</span>}
             </div>
-            <div className="ter" style={{ fontSize: 12, marginTop: 8 }}>
-              {c.sub}
-            </div>
+            <div className="home-metric-target">{tile.target}</div>
+            <Sparkline values={tile.spark} color={tile.color} bandLow={tile.bandLow} bandHigh={tile.bandHigh} />
+            <DayCells cells={tile.cells} />
           </section>
         ))}
       </div>
 
-      <section className="card" style={{ padding: 18 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+      <div className="home-secondary">
+        <section className={`card home-sec${aqInstalled ? "" : " ni"}`}>
+          {aqInstalled ? (
+            <>
+              <div className="home-metric-top">
+                <span className="home-sec-label">Air quality (MQ135)</span>
+                <span className={`home-chip ${aqAdvisory === "Elevated" ? "warn" : aqAdvisory === "Calibrating" ? "ter" : "ok"}`}>
+                  <i />
+                  {String(aqAdvisory).toUpperCase()}
+                </span>
+              </div>
+              <div className="home-sec-row num">
+                <b>{aqValue}</b>
+                {aqPct != null && <span className="pct">{aqPct.toFixed(0)}% vs 24h</span>}
+              </div>
+              <div className="home-sec-sub">
+                {readings.airQualityBaseline24h != null
+                  ? `5m median · 24h base ${Math.round(readings.airQualityBaseline24h)}`
+                  : "5m rolling median"}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="home-sec-label">Air quality (MQ135)</div>
+              <div className="nit">Not installed</div>
+              <div className="home-sec-sub">Optional air-quality sensor</div>
+            </>
+          )}
+        </section>
+
+        <section className={`card home-sec${ecInstalled && (readings.ecMsCm != null || readings.waterTempC != null) ? "" : " ni"}`}>
+          <div className="home-sec-label">EC / Water temp</div>
+          {ecInstalled && readings.ecMsCm != null ? (
+            <>
+              <div className="home-sec-row num">
+                <b>{readings.ecMsCm.toFixed(2)}</b>
+                <span className="pct">mS/cm</span>
+              </div>
+              <div className="home-sec-sub">
+                {waterInstalled && readings.waterTempC != null ? `${formatTempF(readings.waterTempC)} °F` : "Water temp —"}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="nit">Not installed</div>
+              <div className="home-sec-sub">Optional reservoir probe</div>
+            </>
+          )}
+        </section>
+
+        <section className={`card home-sec${co2Installed ? "" : " ni reserved"}`}>
+          <div className="home-sec-label">CO₂</div>
+          <div className="nit">Not installed</div>
+          <div className="home-sec-sub">Optional CO₂ sensor</div>
+        </section>
+
+        <section className={`card home-sec${reservoirInstalled ? "" : " ni"}`}>
+          <div className="home-sec-label">Reservoir level</div>
+          <div className="nit">Not installed</div>
+          <div className="home-sec-sub">Optional level sensor</div>
+        </section>
+      </div>
+
+      <section className="card home-relays">
+        <div className="home-relays-head">
           <div>
-            <h2 style={{ fontSize: 16, fontWeight: 600 }}>Relays at a glance</h2>
-            <div className="ter num" style={{ fontSize: 12, marginTop: 2 }}>
-              {connectionStatus === "connected" ? "Live" : "Last known"} · Updated {formatClock(serverClock)}
-            </div>
+            <h2>Relays at a glance</h2>
+            <span className="home-relays-meta num">
+              {connectionStatus === "connected" ? "Live" : "Last known"} · Updated {formatClock(serverClock, false, serverTimeZone)}
+            </span>
           </div>
-          <button
-            type="button"
-            className="elev"
-            style={{ height: 34, padding: "0 14px", fontSize: 13 }}
-            onClick={() => setScreen("controls")}
-          >
+          <button type="button" className="elev home-open-controls" onClick={() => setScreen("controls")}>
             Open Controls
           </button>
         </div>
-
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: `repeat(${Math.max(relayCards.length, 1)}, minmax(0, 1fr))`,
-            gap: 12,
-          }}
-        >
+        <div className="home-relay-grid">
           {relayCards.map((act) => {
             const Icon = iconFor(act.kind);
             const command = commandFor(relayCommands, act.id);
             const pending = isPendingCommand(command) ? command : null;
             const isManual = pending ? isManualMode(pending.prevMode) : isManualMode(act.mode);
             const displayOn = pending ? pending.prevOn : act.on;
+            const on = displayOn && act.online !== false;
             return (
               <div
                 key={act.id}
-                className={`well${pending ? " relay-mini-pending" : ""}`}
-                style={{ padding: 14 }}
+                className={`home-relay${on ? " on" : " off"}${pending ? " relay-mini-pending" : ""}`}
                 aria-busy={pending ? true : undefined}
               >
                 {pending && <RelayProgressLine thin />}
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 600, fontSize: 14 }}>
-                    <Icon size={16} color={displayOn && act.online !== false ? "#2F9BFF" : "#9BA6B5"} />
+                <div className="home-relay-top">
+                  <span className="home-relay-name">
+                    <Icon size={21} color={on ? "#2F9BFF" : "#9BA6B5"} />
                     {act.name}
                   </span>
-                  <span className={`badge ${isManual ? "manual" : "auto"}`}>
-                    {isManual ? "MANUAL" : "AUTO"}
-                  </span>
+                  <span className={`badge ${isManual ? "manual" : "auto"}`}>{isManual ? "MANUAL" : "AUTO"}</span>
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12, minHeight: 24 }}>
+                <div className="home-relay-state">
                   {pending ? (
                     <PendingChip label={pendingChipLabel(pending, act)} />
                   ) : (
                     <>
-                      <span className={`dot ${act.online === false ? "offline" : act.on ? "on" : "off"}`} />
-                      <span style={{ fontSize: 18, fontWeight: 600 }}>
-                        {act.online === false ? "Offline" : act.on ? "ON" : "OFF"}
-                      </span>
+                      <i />
+                      {act.online === false ? "Offline" : act.on ? "ON" : "OFF"}
                     </>
                   )}
                 </div>
-                <div className="ter" style={{ fontSize: 12, marginTop: 6, lineHeight: "16px" }}>
+                <div className="home-relay-why">
                   {pending
                     ? homePendingLine(act, pending)
                     : `Relay ${act.relayIndex} · ${act.reason || (act.on ? "Active" : "Idle")}`}
@@ -300,3 +406,7 @@ export const HomeScreen: React.FC = () => {
     </div>
   );
 };
+
+function phFaultOrNot(tile: { key: string; installed: boolean; valueText: string }): boolean {
+  return !tile.installed || tile.valueText === "—" || tile.valueText === "Not installed";
+}

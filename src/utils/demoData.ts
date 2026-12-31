@@ -12,9 +12,12 @@ import {
   SystemTimeDto,
   TimerPreviewResponse,
   TimerRuleDto,
+  DashboardMetricDto,
+  ActuatorRunDto,
 } from "../types/api";
 
 export const DEMO_NOW_TIMERS = new Date(2026, 11, 22, 22, 15, 0);
+export const DEMO_NOW_REFRESH = new Date("2026-12-31T22:05:00Z");
 export const DEMO_NOW_VIDEO = new Date("2026-12-22T18:42:18-06:00");
 export const DEMO_NOW_CONTROLS = new Date("2026-12-22T18:56:00-06:00");
 export const DEMO_NOW_PENDING = new Date(2026, 11, 22, 19, 31, 0);
@@ -553,24 +556,188 @@ export const DEMO_ALERTS: AlertDto[] = [
   },
 ];
 
+function historyAround(now: Date, hours: number, valueAt: (i: number, n: number) => number | null): HistoryPointDto[] {
+  const n = hours;
+  return Array.from({ length: n }, (_, i) => ({
+    timestampUtc: new Date(now.getTime() - (n - 1 - i) * 3_600_000).toISOString(),
+    average: valueAt(i, n),
+  }));
+}
+
 export const DEMO_HISTORY: Record<string, HistoryPointDto[]> = {
-  airTempC: Array.from({ length: 24 }, (_, i) => ({
-    timestampUtc: new Date(Date.UTC(2026, 11, 21, 19 + i, 0, 0)).toISOString(),
-    average: 20.5 + Math.sin((i / 24) * Math.PI * 2 - 1.2) * 2.1,
-  })),
-  humidityPct: Array.from({ length: 24 }, (_, i) => ({
-    timestampUtc: new Date(Date.UTC(2026, 11, 21, 19 + i, 0, 0)).toISOString(),
-    average: 66 + Math.cos((i / 24) * Math.PI * 2) * 11,
-  })),
-  vpdKpa: Array.from({ length: 24 }, (_, i) => ({
-    timestampUtc: new Date(Date.UTC(2026, 11, 21, 19 + i, 0, 0)).toISOString(),
-    average: 0.72 + Math.sin((i / 24) * Math.PI * 2) * 0.18,
-  })),
-  ph: Array.from({ length: 24 }, (_, i) => ({
-    timestampUtc: new Date(Date.UTC(2026, 11, 21, 19 + i, 0, 0)).toISOString(),
-    average: 5.85 + Math.sin(i * 0.4) * 0.1,
-  })),
+  airTempC: historyAround(DEMO_NOW_TIMERS, 24, (i) => 20.5 + Math.sin((i / 24) * Math.PI * 2 - 1.2) * 2.1),
+  humidityPct: historyAround(DEMO_NOW_TIMERS, 24, (i) => 66 + Math.cos((i / 24) * Math.PI * 2) * 11),
+  vpdKpa: historyAround(DEMO_NOW_TIMERS, 24, (i) => 0.72 + Math.sin((i / 24) * Math.PI * 2) * 0.18),
+  ph: historyAround(DEMO_NOW_TIMERS, 24, (i) => 5.85 + Math.sin(i * 0.4) * 0.1),
 };
+
+export const DEMO_REFRESH_READINGS: CurrentReadingsDto = {
+  recordedAtUtc: DEMO_NOW_REFRESH.toISOString(),
+  airTempC: 24.777777, // 76.6 °F
+  humidityPct: 28,
+  vpdKpa: 2.26,
+  ph: null,
+  ecMsCm: null,
+  waterTempC: null,
+  airQualityRaw: 21,
+  airQualitySmoothed: 21,
+  airQualityBaseline24h: 12,
+  airQualityPercentOfBaseline: 111,
+  airQualityAdvisoryState: "Normal",
+};
+
+export const DEMO_REFRESH_ACTUATORS: ActuatorDto[] = [
+  {
+    id: "act-lights",
+    deviceId: "esp-01",
+    kind: "lights",
+    name: "Lights",
+    relayIndex: 0,
+    on: true,
+    online: true,
+    mode: "Auto",
+    source: "TimerRule",
+    reason: "v2 timer Rule 1",
+    turnedOnAt: "2026-12-31T12:00:00Z",
+    override: null,
+  },
+  {
+    id: "act-pump",
+    deviceId: "esp-01",
+    kind: "pump",
+    name: "Pump",
+    relayIndex: 1,
+    on: false,
+    online: true,
+    mode: "Auto",
+    source: "Safety",
+    reason: "Max continuous run time of 900s exceeded.",
+    turnedOnAt: null,
+    override: null,
+  },
+  {
+    id: "act-fan",
+    deviceId: "esp-01",
+    kind: "fan",
+    name: "Fan",
+    relayIndex: 2,
+    on: false,
+    online: true,
+    mode: "Auto",
+    source: "Override",
+    reason: "Manual override.",
+    turnedOnAt: null,
+    override: null,
+  },
+  {
+    id: "act-exhaust",
+    deviceId: "esp-01",
+    kind: "exhaust",
+    name: "Exhaust",
+    relayIndex: 3,
+    on: false,
+    online: true,
+    mode: "Auto",
+    source: "Override",
+    reason: "Manual override.",
+    turnedOnAt: null,
+    override: null,
+  },
+];
+
+export function demoPerfHistory(now: Date): Record<string, HistoryPointDto[]> {
+  const points = 30 * 24 * 12;
+  const step = 5 * 60_000;
+  const build = (valueAt: (i: number) => number): HistoryPointDto[] =>
+    Array.from({ length: points }, (_, i) => ({
+      timestampUtc: new Date(now.getTime() - (points - 1 - i) * step).toISOString(),
+      average: valueAt(i),
+    }));
+  return {
+    airTempC: build((i) => 21.5 + Math.sin(i / 80) * 1.6),
+    humidityPct: build((i) => 58 + Math.cos(i / 70) * 8),
+    vpdKpa: build((i) => 1.05 + Math.sin(i / 90) * 0.18),
+    ph: build((i) => 5.8 + Math.sin(i / 50) * 0.04),
+  };
+}
+
+export const DEMO_REFRESH_HISTORY: Record<string, HistoryPointDto[]> = {
+  airTempC: historyAround(DEMO_NOW_REFRESH, 24, (i, n) => {
+    const t = i / (n - 1);
+    return 21.2 + t * 3.4 + Math.sin(i * 0.7) * 0.35;
+  }),
+  humidityPct: historyAround(DEMO_NOW_REFRESH, 24, (i, n) => {
+    const t = i / (n - 1);
+    return 62 - t * 34 + Math.sin(i * 0.5) * 1.4;
+  }),
+  vpdKpa: historyAround(DEMO_NOW_REFRESH, 24, (i, n) => {
+    const t = i / (n - 1);
+    return 0.9 + t * 1.36 + Math.sin(i * 0.4) * 0.04;
+  }),
+  ph: historyAround(DEMO_NOW_REFRESH, 24, (i) => (i < 16 ? 5.8 + Math.sin(i * 0.3) * 0.05 : null)),
+};
+
+export const DEMO_REFRESH_RUNS: Record<string, ActuatorRunDto[]> = {
+  "act-lights": [
+    { actuatorId: "act-lights", actuatorKind: "lights", onFromUtc: "2026-12-30T22:05:00Z", toUtc: "2026-12-31T04:00:00Z" },
+    { actuatorId: "act-lights", actuatorKind: "lights", onFromUtc: "2026-12-31T12:00:00Z", toUtc: "2026-12-31T22:05:00Z" },
+  ],
+  "act-pump": [
+    { actuatorId: "act-pump", actuatorKind: "pump", onFromUtc: "2026-12-31T13:00:00Z", toUtc: "2026-12-31T13:04:00Z" },
+    { actuatorId: "act-pump", actuatorKind: "pump", onFromUtc: "2026-12-31T16:00:00Z", toUtc: "2026-12-31T16:04:00Z" },
+    { actuatorId: "act-pump", actuatorKind: "pump", onFromUtc: "2026-12-31T19:00:00Z", toUtc: "2026-12-31T19:04:00Z" },
+  ],
+  "act-fan": [
+    { actuatorId: "act-fan", actuatorKind: "fan", onFromUtc: "2026-12-31T12:00:00Z", toUtc: "2026-12-31T22:05:00Z" },
+  ],
+  "act-exhaust": [
+    { actuatorId: "act-exhaust", actuatorKind: "exhaust", onFromUtc: "2026-12-31T18:00:00Z", toUtc: "2026-12-31T22:05:00Z" },
+  ],
+};
+
+export const DEMO_REFRESH_ALERTS: AlertDto[] = [
+  {
+    id: "alert-r1",
+    severity: "critical",
+    category: "crop",
+    title: "VPD critical high",
+    message: "VPD is above the fruiting ceiling",
+    metric: "vpd",
+    createdAtUtc: "2026-12-31T21:55:00Z",
+    acknowledgedAtUtc: null,
+  },
+  {
+    id: "alert-r2",
+    severity: "critical",
+    category: "crop",
+    title: "Humidity critical low",
+    message: "Garden humidity 28% is below the fruiting floor",
+    metric: "humidity",
+    createdAtUtc: "2026-12-31T19:05:00Z",
+    acknowledgedAtUtc: null,
+  },
+  {
+    id: "alert-r3",
+    severity: "critical",
+    category: "sensor",
+    title: "pH probe fault",
+    message: "pH probe has no valid reading",
+    metric: "ph",
+    createdAtUtc: "2026-12-31T14:12:00Z",
+    acknowledgedAtUtc: null,
+  },
+  {
+    id: "alert-r4",
+    severity: "warning",
+    category: "crop",
+    title: "Air temp high warning",
+    message: "Air temp is above the fruiting target",
+    metric: "temperature",
+    createdAtUtc: "2026-12-31T01:30:00Z",
+    clearedAtUtc: "2026-12-31T02:10:00Z",
+    acknowledgedAtUtc: "2026-12-31T02:12:00Z",
+  },
+];
 
 export const DEMO_SETTINGS: SettingsMap = {
   general: {
@@ -604,6 +771,119 @@ export const DEMO_SETTINGS: SettingsMap = {
     localLanSubnet: "192.168.10.0/24",
   },
 };
+
+export const DEMO_REFRESH_METRICS: DashboardMetricDto[] = [
+  {
+    metric: "temperature",
+    installed: true,
+    value: 24.777777,
+    unit: "C",
+    status: "ok",
+    rangeLow: 20,
+    rangeHigh: 23.888888,
+    days: [
+      { date: "2026-12-18", status: "ok" },
+      { date: "2026-12-19", status: "ok" },
+      { date: "2026-12-20", status: "ok" },
+      { date: "2026-12-21", status: "ok" },
+      { date: "2026-12-22", status: "ok" },
+      { date: "2026-12-23", status: "ok" },
+      { date: "2026-12-24", status: "ok" },
+      { date: "2026-12-25", status: "ok" },
+      { date: "2026-12-26", status: "ok" },
+      { date: "2026-12-27", status: "ok" },
+      { date: "2026-12-28", status: "ok" },
+      { date: "2026-12-29", status: "ok" },
+      { date: "2026-12-30", status: "warning" },
+      { date: "2026-12-31", status: "warning" },
+    ],
+  },
+  {
+    metric: "humidity",
+    installed: true,
+    value: 28,
+    unit: "%",
+    status: "critical",
+    rangeLow: 50,
+    rangeHigh: 70,
+    days: [
+      { date: "2026-12-18", status: "ok" },
+      { date: "2026-12-19", status: "ok" },
+      { date: "2026-12-20", status: "ok" },
+      { date: "2026-12-21", status: "ok" },
+      { date: "2026-12-22", status: "ok" },
+      { date: "2026-12-23", status: "warning" },
+      { date: "2026-12-24", status: "warning" },
+      { date: "2026-12-25", status: "warning" },
+      { date: "2026-12-26", status: "warning" },
+      { date: "2026-12-27", status: "ok" },
+      { date: "2026-12-28", status: "ok" },
+      { date: "2026-12-29", status: "ok" },
+      { date: "2026-12-30", status: "warning" },
+      { date: "2026-12-31", status: "critical" },
+    ],
+  },
+  {
+    metric: "vpd",
+    installed: true,
+    value: 2.26,
+    unit: "kPa",
+    status: "critical",
+    rangeLow: 0.8,
+    rangeHigh: 1.2,
+    days: [
+      { date: "2026-12-18", status: "ok" },
+      { date: "2026-12-19", status: "ok" },
+      { date: "2026-12-20", status: "ok" },
+      { date: "2026-12-21", status: "ok" },
+      { date: "2026-12-22", status: "ok" },
+      { date: "2026-12-23", status: "ok" },
+      { date: "2026-12-24", status: "ok" },
+      { date: "2026-12-25", status: "warning" },
+      { date: "2026-12-26", status: "warning" },
+      { date: "2026-12-27", status: "ok" },
+      { date: "2026-12-28", status: "ok" },
+      { date: "2026-12-29", status: "ok" },
+      { date: "2026-12-30", status: "warning" },
+      { date: "2026-12-31", status: "critical" },
+    ],
+  },
+  {
+    metric: "ph",
+    installed: true,
+    value: null,
+    unit: "pH",
+    status: "fault",
+    rangeLow: 5.5,
+    rangeHigh: 6.0,
+    days: [
+      { date: "2026-12-18", status: "ok" },
+      { date: "2026-12-19", status: "ok" },
+      { date: "2026-12-20", status: "ok" },
+      { date: "2026-12-21", status: "warning" },
+      { date: "2026-12-22", status: "ok" },
+      { date: "2026-12-23", status: "ok" },
+      { date: "2026-12-24", status: "ok" },
+      { date: "2026-12-25", status: "ok" },
+      { date: "2026-12-26", status: "ok" },
+      { date: "2026-12-27", status: "ok" },
+      { date: "2026-12-28", status: "ok" },
+      { date: "2026-12-29", status: "none" },
+      { date: "2026-12-30", status: "none" },
+      { date: "2026-12-31", status: "none" },
+    ],
+  },
+  {
+    metric: "airQuality",
+    installed: true,
+    value: 21,
+    status: "normal",
+    advisoryState: "Normal",
+    percentOfBaseline: 111,
+    baseline24h: 12,
+  },
+  { metric: "ec", installed: false, value: null },
+];
 
 export const DEMO_SETPOINTS: ProfileSetpointDto[] = [
   { id: "sp-temp", metric: "airTempC", label: "Air temp", unit: "°F", active: true, target: 70.0, rangeLow: 65.0, rangeHigh: 75.0, basis: "Source" },

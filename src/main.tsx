@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import "./styles/obsidian.css";
 import "./styles/timers.css";
 import "./styles/updates.css";
+import "./styles/refresh.css";
 import "./reports/reports.css";
 import App from "./App";
 

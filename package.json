@@ -1,6 +1,6 @@
 {
   "name": "hydrotronics-desktop",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Hydrotronics Electron Desktop App for remote strawberry hydroponics monitoring and control via Cloudflare",
   "main": "dist-electron/main.js",
   "private": true,
