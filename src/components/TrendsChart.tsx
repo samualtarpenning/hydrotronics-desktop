@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import { AlertDto, ActuatorRunDto } from "../types/api";
 import { SeriesPoint, TREND_METRICS, TrendMetricId, nearestPoint } from "../utils/trends";
-import { formatClock } from "../utils/format";
+import { formatClock, formatMonthDayShort } from "../utils/format";
 import { downsampleMinMax, sizeCanvas } from "../utils/downsample";
 
 const LANE_COLORS: Record<string, string> = {
@@ -93,7 +93,8 @@ export const TrendsChart: React.FC<{
   alerts: AlertDto[];
   lanes: RelayLane[];
   compare: boolean;
-}> = ({ from, to, series, humidityBand, alerts, lanes, compare }) => {
+  timeZone?: string;
+}> = ({ from, to, series, humidityBand, alerts, lanes, compare, timeZone }) => {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hoverRef = useRef<number | null>(null);
@@ -285,8 +286,8 @@ export const TrendsChart: React.FC<{
         const labelDate = new Date(t);
         const label =
           toMs - fromMs > 36 * 3_600_000
-            ? labelDate.toLocaleDateString("en-US", { month: "short", day: "numeric" })
-            : formatClock(labelDate);
+            ? formatMonthDayShort(labelDate, timeZone)
+            : formatClock(labelDate, false, timeZone);
         ctx.fillText(label, xFor(t, fromMs, toMs, L, plotW), cssH - 6 * ui);
       }
 
@@ -344,7 +345,7 @@ export const TrendsChart: React.FC<{
         ctx.fillStyle = "#F5F7FA";
         ctx.font = font(700, 14);
         ctx.textAlign = "left";
-        ctx.fillText(formatClock(new Date(hover)), boxX + 14 * ui, boxY + 22 * ui);
+        ctx.fillText(formatClock(new Date(hover), false, timeZone), boxX + 14 * ui, boxY + 22 * ui);
         rows.forEach((row, i) => {
           const y = boxY + (44 + i * 20) * ui;
           ctx.beginPath();
@@ -407,7 +408,7 @@ export const TrendsChart: React.FC<{
       wrap.removeEventListener("mouseleave", onLeave);
       cancelAnimationFrame(frameRef.current);
     };
-  }, [from, to, series, humidityBand, alerts, lanes, compare]);
+  }, [from, to, series, humidityBand, alerts, lanes, compare, timeZone]);
 
   return (
     <div className="trends-plot" ref={wrapRef}>

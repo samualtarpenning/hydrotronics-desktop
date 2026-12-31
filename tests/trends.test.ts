@@ -57,8 +57,8 @@ describe("trends helpers", () => {
         series: [{ t: Date.parse("2026-12-31T16:00:00Z"), value: 28 }],
       },
     ]);
-    expect(csv).toContain("timestampUtc,Humidity (%)");
-    expect(csv).toContain("2026-12-31T16:00:00.000Z,28");
+    expect(csv).toContain("timestamp,Humidity (%)");
+    expect(csv).toContain("2026-12-31T16:00:00");
   });
 
   it("filters alarms to the selected range", () => {

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useApp } from "../context/AppContext";
 import { ActuatorRunDto, AlertDto, HistoryPointDto } from "../types/api";
 import { DEMO_HISTORY, DEMO_REFRESH_HISTORY, DEMO_REFRESH_RUNS, demoPerfHistory } from "../utils/demoData";
-import { celsiusToFahrenheit } from "../utils/format";
+import { celsiusToFahrenheit, formatDateTime, formatDateTimeLocalInput, parseDateTimeLocalInput } from "../utils/format";
 import { canonicalMetric, isMetricInstalled } from "../utils/readingsNormalize";
 import { TrendsChart, ChartSeries, RelayLane } from "../components/TrendsChart";
 import {
@@ -35,13 +35,8 @@ function downloadCsv(filename: string, csv: string) {
   URL.revokeObjectURL(url);
 }
 
-function toLocalInput(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
 export const TrendsScreen: React.FC = () => {
-  const { demoMode, api, serverClock, dashboardMetrics, readings, alerts, actuators } = useApp();
+  const { demoMode, api, serverClock, serverTimeZone, dashboardMetrics, readings, alerts, actuators } = useApp();
   const [range, setRange] = useState<TrendRangeId>("24h");
   const [resolution, setResolution] = useState<TrendResolution>("hourly");
   const [compare, setCompare] = useState(true);
@@ -54,10 +49,10 @@ export const TrendsScreen: React.FC = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const timeWindow = useMemo(() => {
-    const from = customFrom ? new Date(customFrom) : null;
-    const to = customTo ? new Date(customTo) : null;
+    const from = customFrom ? parseDateTimeLocalInput(customFrom, serverTimeZone) : null;
+    const to = customTo ? parseDateTimeLocalInput(customTo, serverTimeZone) : null;
     return rangeWindow(range, serverClock, from, to);
-  }, [range, serverClock, customFrom, customTo]);
+  }, [range, serverClock, customFrom, customTo, serverTimeZone]);
 
   const phMetric = dashboardMetrics.find((m) => canonicalMetric(m.metric) === "ph");
   const phInstalled = phMetric ? phMetric.installed : isMetricInstalled(readings, "ph", true);
@@ -209,7 +204,7 @@ export const TrendsScreen: React.FC = () => {
         unit: TREND_METRICS[id].unit,
         series: seriesFromHistory(history[id] ?? [], TREND_METRICS[id].temperature),
       }));
-    downloadCsv(`hydrotronics-trends-${range}.csv`, buildTrendsCsv(columns));
+    downloadCsv(`hydrotronics-trends-${range}.csv`, buildTrendsCsv(columns, serverTimeZone));
   };
 
   const compareLabel =
@@ -261,7 +256,11 @@ export const TrendsScreen: React.FC = () => {
           </label>
           <label>
             To
-            <input type="datetime-local" value={customTo || toLocalInput(serverClock)} onChange={(e) => setCustomTo(e.target.value)} />
+            <input
+              type="datetime-local"
+              value={customTo || formatDateTimeLocalInput(serverClock, serverTimeZone)}
+              onChange={(e) => setCustomTo(e.target.value)}
+            />
           </label>
         </div>
       )}
@@ -312,7 +311,7 @@ export const TrendsScreen: React.FC = () => {
                 {selected.map((id) => TREND_METRICS[id].label).join(", ") || "Trends"} · {timeWindow.label}
               </h2>
               <div className="trends-chart-sub num">
-                {timeWindow.from.toLocaleString()} → {timeWindow.to.toLocaleString()} ·{" "}
+                {formatDateTime(timeWindow.from, serverTimeZone)} → {formatDateTime(timeWindow.to, serverTimeZone)} ·{" "}
                 {resolution === "raw" ? "raw 5 min" : resolution === "daily" ? "daily averages" : "hourly averages"} · shaded =
                 lights off · Humidity target band
               </div>
@@ -352,6 +351,7 @@ export const TrendsScreen: React.FC = () => {
             alerts={rangeAlerts}
             lanes={lanes}
             compare={compare}
+            timeZone={serverTimeZone}
           />
         </section>
 
@@ -367,7 +367,7 @@ export const TrendsScreen: React.FC = () => {
                 <div>
                   <div className="t">{alert.title || alert.message}</div>
                   <div className="d num">
-                    {new Date(alert.createdAtUtc).toLocaleString()}
+                    {formatDateTime(new Date(alert.createdAtUtc), serverTimeZone)}
                     {alert.clearedAtUtc ? "" : " · active"}
                   </div>
                 </div>

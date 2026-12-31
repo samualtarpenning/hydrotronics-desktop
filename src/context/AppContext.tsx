@@ -62,7 +62,7 @@ import {
   TimersShot,
 } from "../utils/demoData";
 import { buildPreviewFromRules } from "../utils/timerPreview";
-import { toIsoDate } from "../utils/format";
+import { resolveServerTimeZone, toIsoDate } from "../utils/format";
 import { APP_VERSION, resolveUniversalServerVersion } from "../utils/updates";
 import { applyDashboardMetrics, mergeReadings } from "../utils/readingsNormalize";
 import { sortActuatorsByRelayIndex } from "../utils/actuators";
@@ -123,6 +123,7 @@ export interface AppContextValue {
   latencyHistory: number[];
   lastClockSyncAt: Date | null;
   serverClock: Date;
+  serverTimeZone: string | undefined;
   systemStatus: SystemStatusDto;
   systemTime: SystemTimeDto | null;
   readings: CurrentReadingsDto;
@@ -1241,6 +1242,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     latencyHistory,
     lastClockSyncAt,
     serverClock,
+    serverTimeZone: resolveServerTimeZone(systemTime, systemStatus),
     systemStatus,
     systemTime,
     readings,

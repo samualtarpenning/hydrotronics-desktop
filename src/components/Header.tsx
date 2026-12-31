@@ -17,7 +17,7 @@ const SCREEN_TITLES: Record<ScreenId, string> = {
 };
 
 export const Header: React.FC = () => {
-  const { screen, serverClock, availableUpdateCount, universalServerVersion, setScreen } = useApp();
+  const { screen, serverClock, serverTimeZone, availableUpdateCount, universalServerVersion, setScreen } = useApp();
   const versionLabel = formatUniversalVersion(universalServerVersion);
   const updateWord = availableUpdateCount === 1 ? "update" : "updates";
 
@@ -47,7 +47,7 @@ export const Header: React.FC = () => {
 
         <div className="header-divider" />
 
-        <div className="header-clock num">{formatClock(serverClock)}</div>
+        <div className="header-clock num">{formatClock(serverClock, false, serverTimeZone)}</div>
       </div>
     </header>
   );

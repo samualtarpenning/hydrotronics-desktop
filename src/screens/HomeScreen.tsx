@@ -52,6 +52,7 @@ export const HomeScreen: React.FC = () => {
     relayAnnouncement,
     demoMode,
     api,
+    serverTimeZone,
   } = useApp();
 
   const [history, setHistory] = useState<Record<string, HistoryPointDto[]>>({});
@@ -127,7 +128,7 @@ export const HomeScreen: React.FC = () => {
     quality: phQuality,
   });
 
-  const today = toIsoDate(serverClock);
+  const today = toIsoDate(serverClock, serverTimeZone);
 
   const tiles = useMemo(() => {
     const make = (
@@ -353,7 +354,7 @@ export const HomeScreen: React.FC = () => {
           <div>
             <h2>Relays at a glance</h2>
             <span className="home-relays-meta num">
-              {connectionStatus === "connected" ? "Live" : "Last known"} · Updated {formatClock(serverClock)}
+              {connectionStatus === "connected" ? "Live" : "Last known"} · Updated {formatClock(serverClock, false, serverTimeZone)}
             </span>
           </div>
           <button type="button" className="elev home-open-controls" onClick={() => setScreen("controls")}>

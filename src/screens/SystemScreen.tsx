@@ -295,7 +295,7 @@ export const SystemScreen: React.FC = () => {
           {!connected && <div className="sys-last-known">Last known</div>}
           <KvRow label="Live updates" value={liveUpdatesValue(connectionStatus)} />
           {!connected && lastConnectedAt && (
-            <KvRow label="Last connected" value={formatClock(lastConnectedAt)} />
+            <KvRow label="Last connected" value={formatClock(lastConnectedAt, false, timezone)} />
           )}
           <div className="sys-kv">
             <span className="sys-kv-label">Latency</span>

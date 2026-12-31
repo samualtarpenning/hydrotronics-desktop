@@ -1,5 +1,5 @@
 import { AlertDto, HistoryPointDto } from "../types/api";
-import { celsiusToFahrenheit } from "./format";
+import { celsiusToFahrenheit, formatZonedTimestamp } from "./format";
 
 export type TrendRangeId = "1h" | "24h" | "7d" | "30d" | "custom";
 export type TrendResolution = "raw" | "hourly" | "daily";
@@ -221,21 +221,22 @@ export function csvEscape(value: string): string {
 }
 
 export function buildTrendsCsv(
-  columns: Array<{ label: string; unit: string; series: SeriesPoint[] }>
+  columns: Array<{ label: string; unit: string; series: SeriesPoint[] }>,
+  timeZone?: string | null
 ): string {
   const times = new Set<number>();
   for (const col of columns) {
     for (const point of col.series) times.add(point.t);
   }
   const ordered = Array.from(times).sort((a, b) => a - b);
-  const header = ["timestampUtc", ...columns.map((c) => `${c.label} (${c.unit})`)].map(csvEscape).join(",");
+  const header = ["timestamp", ...columns.map((c) => `${c.label} (${c.unit})`)].map(csvEscape).join(",");
   const maps = columns.map((col) => {
     const map = new Map<number, number>();
     for (const point of col.series) map.set(point.t, point.value);
     return map;
   });
   const rows = ordered.map((t) => {
-    const cells = [new Date(t).toISOString()];
+    const cells = [formatZonedTimestamp(new Date(t), timeZone)];
     for (const map of maps) {
       const value = map.get(t);
       cells.push(value == null ? "" : String(value));

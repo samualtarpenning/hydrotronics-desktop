@@ -9,8 +9,8 @@ import { formatClock, formatRelativeAge } from "../utils/format";
 import { ConnectionGlyph } from "./ConnectionGlyph";
 import { ChevronDownIcon, CloseIcon, RefreshIcon } from "./Icons";
 
-function lastKnownLabel(at: Date | null): string | null {
-  return at ? formatClock(at) : null;
+function lastKnownLabel(at: Date | null, timeZone?: string): string | null {
+  return at ? formatClock(at, false, timeZone) : null;
 }
 
 export const ConnectionIndicator: React.FC = () => {
@@ -28,6 +28,7 @@ export const ConnectionIndicator: React.FC = () => {
     retryNow,
     setScreen,
     serverClock,
+    serverTimeZone,
     demoPopoverOpen,
     demoDetailsOpen,
   } = useApp();
@@ -91,10 +92,10 @@ export const ConnectionIndicator: React.FC = () => {
   }, [open]);
 
   const knownAt = connectionStatus === "connected" ? lastUpdateAt : lastConnectedAt;
-  const explanation = connectionExplanation(connectionStatus, lastKnownLabel(lastConnectedAt));
+  const explanation = connectionExplanation(connectionStatus, lastKnownLabel(lastConnectedAt, serverTimeZone));
   const lastMetaLabel = connectionStatus === "connected" ? "Last update" : "Last connected";
   const lastMetaValue = knownAt
-    ? `${formatClock(knownAt)} · ${formatRelativeAge(knownAt, serverClock)}`
+    ? `${formatClock(knownAt, false, serverTimeZone)} · ${formatRelativeAge(knownAt, serverClock)}`
     : "—";
   const latencyValue =
     connectionStatus === "connected" && Number.isFinite(latencyMs) ? `${Math.round(latencyMs)} ms` : "—";
@@ -218,7 +219,7 @@ export const ConnectionIndicator: React.FC = () => {
           {detailsOpen && (
             <div className="conn-details-block">
               <div>
-                {detailCode} · {detailReason} · {formatClock(detailTime)}
+                {detailCode} · {detailReason} · {formatClock(detailTime, false, serverTimeZone)}
               </div>
               {connectionStatus !== "connected" && <div>{retryLine}</div>}
             </div>

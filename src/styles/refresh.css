@@ -757,15 +757,23 @@
 }
 .trends-stat .g {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: calc(6px * var(--s));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: calc(10px * var(--s)) calc(12px * var(--s));
+}
+.trends-stat .g div {
+  display: flex;
+  flex-direction: column;
+  gap: calc(3px * var(--s));
+  min-width: 0;
 }
 .trends-stat .g small {
+  display: block;
   font-size: calc(11.5px * var(--s));
   color: #7a8596;
   font-weight: 600;
   letter-spacing: 0.4px;
   text-transform: uppercase;
+  white-space: nowrap;
 }
 .trends-stat .g b {
   font-size: calc(20px * var(--s));

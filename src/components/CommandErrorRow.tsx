@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { useApp } from "../context/AppContext";
 import { FriendlyError, isStackedCommandError } from "../utils/friendlyError";
 import { formatClock } from "../utils/format";
 import { AlertCircleIcon, ChevronRightIcon, CloseIcon, RefreshIcon } from "./Icons";
@@ -19,6 +20,7 @@ export const CommandErrorRow: React.FC<{
   onOpenSettings,
 }) => {
   const [expanded, setExpanded] = useState(defaultExpanded);
+  const { serverTimeZone } = useApp();
   const stacked = isStackedCommandError(error.kind);
   const showRetry = error.kind !== "auth" && error.canRetry && onRetry;
 
@@ -39,7 +41,7 @@ export const CommandErrorRow: React.FC<{
             {expanded && (
               <>
                 <span className="cmd-error-code">{error.code}</span>
-                <span>· {formatClock(error.at)}</span>
+                <span>· {formatClock(error.at, false, serverTimeZone)}</span>
               </>
             )}
             <span className="cmd-error-stacked-spacer" />
@@ -82,7 +84,7 @@ export const CommandErrorRow: React.FC<{
         {expanded && (
           <div className="cmd-error-details">
             <span className="cmd-error-code">{error.code}</span>
-            <span>· {formatClock(error.at)}</span>
+            <span>· {formatClock(error.at, false, serverTimeZone)}</span>
           </div>
         )}
       </div>

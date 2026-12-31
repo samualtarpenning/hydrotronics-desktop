@@ -34,6 +34,7 @@ export const VideoScreen: React.FC = () => {
     signalRState,
     latencyMs,
     serverClock,
+    serverTimeZone,
     readings,
     actuators,
     cameraConfig,
@@ -458,7 +459,7 @@ export const VideoScreen: React.FC = () => {
                 color: "#D6DDE7",
               }}
             >
-              Updated {formatClock(serverClock, true)}
+              Updated {formatClock(serverClock, true, serverTimeZone)}
             </div>
 
             {/* Bottom-right Fullscreen button */}
@@ -491,7 +492,7 @@ export const VideoScreen: React.FC = () => {
               <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
                 <h2 style={{ fontSize: 16, fontWeight: 600 }}>Garden now</h2>
                 <span className="ter num" style={{ fontSize: 12 }}>
-                  Updated {formatClock(serverClock)}
+                  Updated {formatClock(serverClock, false, serverTimeZone)}
                 </span>
               </div>
 
@@ -735,7 +736,7 @@ export const VideoScreen: React.FC = () => {
                           ) : (
                             <SunIcon size={12} color="#9BA6B5" />
                           )}
-                          {formatClock(dt)}
+                          {formatClock(dt, false, serverTimeZone)}
                         </div>
                       </div>
                     </button>
@@ -950,7 +951,7 @@ export const VideoScreen: React.FC = () => {
                 }}
               >
                 {frameIsEvening ? <MoonIcon size={12} color="#D6DDE7" /> : <SunIcon size={13} color="#D6DDE7" />}
-                {formatShortDate(frameDate)} · {formatClock(frameDate)} ·{" "}
+                {formatShortDate(frameDate, serverTimeZone)} · {formatClock(frameDate, false, serverTimeZone)} ·{" "}
                 {frameIsEvening ? "Evening" : "Morning"}
               </div>
             )}
@@ -1109,8 +1110,8 @@ export const VideoScreen: React.FC = () => {
                     key={s.id}
                     title={
                       s.missed
-                        ? `Missed capture · ${formatShortDate(new Date(s.capturedAtUtc))}`
-                        : `${formatShortDate(new Date(s.capturedAtUtc))} · ${formatClock(new Date(s.capturedAtUtc))}`
+                        ? `Missed capture · ${formatShortDate(new Date(s.capturedAtUtc), serverTimeZone)}`
+                        : `${formatShortDate(new Date(s.capturedAtUtc), serverTimeZone)} · ${formatClock(new Date(s.capturedAtUtc), false, serverTimeZone)}`
                     }
                     style={{
                       position: "absolute",
@@ -1204,11 +1205,11 @@ export const VideoScreen: React.FC = () => {
             </div>
 
             <div style={{ marginTop: 18, paddingBottom: 16, borderBottom: "1px solid #1E2631" }}>
-              <div style={{ fontSize: 20, fontWeight: 600 }}>{formatShortDate(frameDate)}</div>
+              <div style={{ fontSize: 20, fontWeight: 600 }}>{formatShortDate(frameDate, serverTimeZone)}</div>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 8 }}>
                 <span className="sec num" style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 14 }}>
                   {frameIsEvening ? <MoonIcon size={13} color="#9BA6B5" /> : <SunIcon size={14} color="#9BA6B5" />}
-                  {formatClock(frameDate)}
+                  {formatClock(frameDate, false, serverTimeZone)}
                 </span>
                 <span className="badge auto" style={{ height: 24, fontSize: 11 }}>
                   {frameIsEvening ? "Evening" : "Morning"}

@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   celsiusToFahrenheit,
   formatBytes,
+  formatClock,
   formatServerVersion,
   formatTempF,
   formatUniversalVersion,
+  formatZonedTimestamp,
 } from "../src/utils/format";
 
 describe("format utils", () => {
@@ -26,6 +28,17 @@ describe("format utils", () => {
     expect(formatUniversalVersion("v4.5.2+e24cf2bf")).toBe("v4.5.2");
     expect(formatUniversalVersion("")).toBe("v—");
     expect(formatUniversalVersion(null)).toBe("v—");
+  });
+
+  it("formats a UTC instant in the server zone America/Chicago", () => {
+    const instant = new Date("2026-12-31T22:05:00Z");
+    expect(formatClock(instant, false, "America/Chicago")).toBe("4:05 PM");
+    expect(formatZonedTimestamp(instant, "America/Chicago")).toBe("2026-12-31T16:05:00-06:00");
+  });
+
+  it("falls back to the machine zone when the server zone is unknown", () => {
+    const instant = new Date("2026-12-31T22:05:00Z");
+    expect(formatClock(instant)).toBe(instant.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true }));
   });
 
   it("formats bytes nicely", () => {
