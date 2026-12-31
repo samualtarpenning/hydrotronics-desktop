@@ -7,6 +7,7 @@ import { ConnectionIndicator } from "./ConnectionIndicator";
 const SCREEN_TITLES: Record<ScreenId, string> = {
   home: "Home",
   trends: "Trends",
+  reports: "Reports",
   controls: "Controls",
   timers: "Timers",
   video: "Video & Time-lapse",

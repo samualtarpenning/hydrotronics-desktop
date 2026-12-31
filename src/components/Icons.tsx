@@ -37,6 +37,14 @@ export const TrendsIcon: React.FC<IconProps> = ({ size = 20, color = "currentCol
   </svg>
 );
 
+export const ReportsIcon: React.FC<IconProps> = ({ size = 20, color = "currentColor" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" stroke={color} {...NAV_STROKE}>
+    <path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" />
+    <path d="M14 3v5h5" />
+    <path d="M9 13h6M9 17h4" />
+  </svg>
+);
+
 export const ControlsIcon: React.FC<IconProps> = ({ size = 20, color = "currentColor" }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" stroke={color} {...NAV_STROKE}>
     <line x1="4" y1="8" x2="20" y2="8" />

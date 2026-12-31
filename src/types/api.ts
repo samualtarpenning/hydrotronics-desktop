@@ -1,6 +1,7 @@
 export type ScreenId =
   | "home"
   | "trends"
+  | "reports"
   | "controls"
   | "timers"
   | "video"

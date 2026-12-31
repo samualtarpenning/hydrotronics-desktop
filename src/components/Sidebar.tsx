@@ -6,6 +6,7 @@ import {
   AlarmsIcon,
   ControlsIcon,
   HomeIcon,
+  ReportsIcon,
   SettingsIcon,
   SproutIcon,
   SystemIcon,
@@ -34,6 +35,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: "home", label: "Home", icon: HomeIcon },
       { id: "trends", label: "Trends", icon: TrendsIcon },
+      { id: "reports", label: "Reports", icon: ReportsIcon },
       { id: "video", label: "Video & Time-lapse", icon: VideoIcon },
       { id: "alarms", label: "Alarms", icon: AlarmsIcon },
     ],
