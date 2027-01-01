@@ -198,6 +198,9 @@ export function buildReportFixtureBundle(): ReportBundle {
       missed: false,
     },
   ];
+  bundle.reportSources = [];
+  bundle.lightSchedule = { startMinutes: 6 * 60, durationHours: 16 };
+  bundle.phaseNote = "Day and night follow the light schedule.";
   bundle.setpoints = [
     { metric: "temperature", rangeLow: 20, rangeHigh: 24, applies: "day" },
     { metric: "temperature", rangeLow: 18, rangeHigh: 21, applies: "night" },

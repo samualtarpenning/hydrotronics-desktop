@@ -5,7 +5,8 @@ import { buildReportView, liveAvailability } from "../src/reports/definitions";
 import { phDisplay, sanitizeUserText, toCsv } from "../src/reports/display";
 import { reportSupports } from "../src/reports/filters";
 import { buildReportFixtureBundle } from "../src/reports/fixtures";
-import { buildRange, formatCsvTimestamp, formatZonedHour } from "../src/reports/time";
+import { buildRange, canShiftForward, clampRangeToNow, formatCsvTimestamp, formatZonedHour } from "../src/reports/time";
+import { withTimeout } from "../src/reports/loadTimeout";
 import { emptyBundle } from "../src/reports/reportsClient";
 import { groupedBarLayout, lastGroupRight } from "../src/reports/barLayout";
 import { downsampleAligned, downsampleMinMax } from "../src/reports/downsample";
@@ -46,6 +47,23 @@ describe("report viewer models", () => {
   const bundle = buildReportFixtureBundle();
   const day = buildRange("day", "2026-12-30T22:05:00.000Z", "America/Chicago");
   const week = buildRange("week", "2026-12-30T22:05:00.000Z", "America/Chicago");
+
+  it("keeps day, week, and month presets from starting in the future at the UTC date edge", () => {
+    const now = "2027-01-01T00:11:00.000Z"; // 2026-12-31 18:11 America/Chicago
+    const dayRange = clampRangeToNow(buildRange("day", now, "America/Chicago"), now, "America/Chicago");
+    const weekRange = clampRangeToNow(buildRange("week", now, "America/Chicago"), now, "America/Chicago");
+    const monthRange = clampRangeToNow(buildRange("month", now, "America/Chicago"), now, "America/Chicago");
+    for (const range of [dayRange, weekRange, monthRange]) {
+      expect(new Date(range.fromUtc).getTime()).toBeLessThanOrEqual(new Date(now).getTime());
+      expect(new Date(range.toUtc).getTime()).toBeLessThanOrEqual(new Date(now).getTime());
+    }
+    expect(dayRange.fromUtc).toBe("2026-12-31T06:00:00.000Z");
+    expect(weekRange.fromUtc).toBe("2026-12-25T06:00:00.000Z");
+    expect(weekRange.label).toContain("Dec 31, 2026");
+    expect(monthRange.fromUtc).toBe("2026-12-01T06:00:00.000Z");
+    expect(canShiftForward(now, "week", now, "America/Chicago")).toBe(false);
+    expect(canShiftForward(now, "day", now, "America/Chicago")).toBe(false);
+  });
 
   it("uses midnight server-zone day bounds, not a 6 AM photoperiod", () => {
     expect(day.fromUtc).toBe("2026-12-30T06:00:00.000Z");
@@ -175,6 +193,85 @@ describe("report viewer models", () => {
     expect(buildReportView("R08", filled, week, filters).empty).toBeNull();
   });
 
+  it("renders R04 cells for hours that have readings and leaves the rest blank", () => {
+    const sparse = {
+      ...bundle,
+      history: {
+        ...bundle.history,
+        temperature: {
+          ...bundle.history.temperature!,
+          points: [
+            { timestampUtc: "2026-12-30T18:00:00.000Z", value: 22.2, min: 22.2, max: 22.2, average: 22.2, sampleCount: 12 },
+          ],
+        },
+      },
+    };
+    const view = buildReportView("R04", sparse, week, filters);
+    expect(view.empty).toBeNull();
+    const filled = view.chart.heat?.cells.filter((cell) => cell.value !== null) ?? [];
+    const blank = view.chart.heat?.cells.filter((cell) => cell.value === null) ?? [];
+    expect(filled.length).toBe(1);
+    expect(blank.length).toBeGreaterThan(0);
+    expect(view.kpis[0].value).not.toBe("—");
+  });
+
+  it("shows the R04 empty state only when the range has no temperature readings", () => {
+    const empty = buildReportView("R04", emptyBundle("2026-12-30T22:05:00.000Z"), week, filters);
+    expect(empty.empty?.heading).toMatch(/No temperature history/);
+  });
+
+  it("scores a week of hourly readings near 72 °F as mostly in range for day and night", () => {
+    const live = emptyBundle("2027-01-01T00:16:00.000Z", "America/Chicago");
+    const weekRange = buildRange("week", "2026-12-31T18:16:00.000Z", "America/Chicago");
+    const points = [];
+    for (let t = Date.parse("2026-12-25T06:00:00.000Z"); t < Date.parse("2027-01-01T00:16:00.000Z"); t += 3_600_000) {
+      const timestampUtc = new Date(t).toISOString();
+      points.push({ timestampUtc, value: 22.2, min: 22.2, max: 22.2, average: 22.2, sampleCount: 12 });
+    }
+    live.history.temperature = {
+      metric: "temperature",
+      bucket: "hour",
+      sensorInstalled: true,
+      points,
+      timeInTargetHours: null,
+      totalHours: null,
+    };
+    live.history.humidity = { ...live.history.temperature, metric: "humidity", points: points.map((point) => ({ ...point, value: 62, min: 62, max: 62, average: 62 })) };
+    live.history.vpd = { ...live.history.temperature, metric: "vpd", points: points.map((point) => ({ ...point, value: 1, min: 1, max: 1, average: 1 })) };
+    live.lightSchedule = { startMinutes: 6 * 60, durationHours: 16 };
+    live.setpoints = [
+      { metric: "air_temp_day_c", rangeLow: 20, rangeHigh: 24, applies: "day" },
+      { metric: "air_temp_night_c", rangeLow: 18, rangeHigh: 24, applies: "night" },
+      { metric: "rh_day_pct", rangeLow: 50, rangeHigh: 70, applies: "day" },
+      { metric: "rh_night_pct", rangeLow: 50, rangeHigh: 75, applies: "night" },
+      { metric: "vpd_day_kpa", rangeLow: 0.8, rangeHigh: 1.2, applies: "day" },
+      { metric: "vpd_night_kpa", rangeLow: 0.6, rangeHigh: 1.2, applies: "night" },
+    ];
+    live.runs = [
+      {
+        actuatorId: "lights",
+        actuatorKind: "lights",
+        onFromUtc: "2026-12-31T12:00:00.000Z",
+        toUtc: "2026-12-31T22:00:00.000Z",
+      },
+    ];
+    const view = buildReportView("R03", live, weekRange, filters);
+    for (const label of ["Day temp", "Night temp", "Day RH", "Night RH"]) {
+      const kpi = view.kpis.find((item) => item.label === label);
+      expect(Number.parseFloat(kpi?.value ?? "")).toBeGreaterThanOrEqual(90);
+    }
+    expect(view.table.rows.every((row) => row.slice(1, -1).every((cell) => cell.text !== "0"))).toBe(true);
+  });
+
+  it("shows an em dash when a scorecard day has no samples", () => {
+    const live = emptyBundle("2026-12-31T18:00:00.000Z", "America/Chicago");
+    live.lightSchedule = { startMinutes: 6 * 60, durationHours: 16 };
+    live.setpoints = [{ metric: "temperature", rangeLow: 20, rangeHigh: 24, applies: "day" }];
+    const view = buildReportView("R03", live, buildRange("week", "2026-12-31T18:00:00.000Z", "America/Chicago"), filters);
+    expect(view.kpis[0]?.value).toBe("—");
+    expect(view.table.rows[0]?.[1]?.text).toBe("—");
+  });
+
   it("does not invent live values when the bundle is empty", () => {
     const view = buildReportView("R01", emptyBundle("2026-12-30T22:05:00.000Z"), day, filters);
     expect(view.kpis[0].value).toBe("—");
@@ -192,6 +289,13 @@ describe("report display rules", () => {
 
   it("exports CSV with escaped cells", () => {
     expect(toCsv(["a", "b"], [["1", "x,y"]])).toContain('"x,y"');
+  });
+});
+
+describe("report load timeout", () => {
+  it("rejects a hung live load instead of waiting forever", async () => {
+    const hung = new Promise(() => undefined);
+    await expect(withTimeout(hung, 20, "Timed out loading live report data")).rejects.toThrow(/Timed out/);
   });
 });
 

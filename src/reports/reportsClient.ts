@@ -1,10 +1,21 @@
-import { HydrotronicsApiClient } from "../services/apiClient";
-import { normalizeActuators } from "../utils/apiNormalize";
 import {
-  ActuatorRun,
-  CommandRecord,
-  DoseRecord,
-  HarvestEntry,
+  earliestTimestamp,
+  fetchActuatorCommands,
+  fetchDosingRecords,
+  fetchHarvests,
+  fetchRelayWattage,
+  fetchRssiHistory,
+  fetchRuleHistory,
+  fetchStageHistory,
+  loadCapabilities,
+  recordingSinceNote,
+  sourceAvailable,
+} from "../api/reportSources";
+import { HydrotronicsApiClient } from "../services/apiClient";
+import { normalizeActuatorRuns, normalizeActuators } from "../utils/apiNormalize";
+import { normalizeTimerRules } from "../utils/timerWrite";
+import {
+  HistorySample,
   HistorySeries,
   MetricInventoryItem,
   ReportAlert,
@@ -13,10 +24,7 @@ import {
   ReportDevice,
   ReportRestart,
   ReportStill,
-  RssiSample,
-  RuleHistorySnapshot,
   SetpointBand,
-  StageChange,
   WattageMap,
 } from "./types";
 import { DEFAULT_TIMEZONE } from "./time";
@@ -51,7 +59,19 @@ function iso(value: unknown): string | null {
 }
 
 async function getJson(api: HydrotronicsApiClient, path: string): Promise<unknown> {
-  const res = await fetch(api.buildUrl(path), { headers: api.buildHeaders() });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  let res: Response;
+  try {
+    res = await fetch(api.buildUrl(path), { headers: api.buildHeaders(), signal: controller.signal });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new Error(`Timed out loading ${path}`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
   if (res.status === 404) return null;
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} on GET ${path}`);
@@ -64,7 +84,8 @@ async function getJson(api: HydrotronicsApiClient, path: string): Promise<unknow
 async function getJsonOptional(api: HydrotronicsApiClient, path: string): Promise<unknown> {
   try {
     return await getJson(api, path);
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("Timed out")) throw error;
     return null;
   }
 }
@@ -101,26 +122,6 @@ function normalizeHistory(metric: string, payload: unknown): HistorySeries {
     timeInTargetHours: asNumber(summary?.timeInTargetHours),
     totalHours: asNumber(summary?.totalHours),
   };
-}
-
-function normalizeRuns(payload: unknown, fallbackKind: string, actuatorId: string): ActuatorRun[] {
-  const list = Array.isArray(payload) ? payload : [];
-  const runs: ActuatorRun[] = [];
-  for (const item of list) {
-    const row = asRecord(item);
-    if (!row) continue;
-    const onFromUtc = iso(row.onFromUtc) ?? iso(row.fromUtc) ?? iso(row.startUtc);
-    const toUtc = iso(row.toUtc) ?? iso(row.offUtc) ?? iso(row.endUtc);
-    if (!onFromUtc || !toUtc) continue;
-    runs.push({
-      actuatorId: asString(row.actuatorId) ?? actuatorId,
-      actuatorKind: asString(row.actuatorKind) ?? asString(row.kind) ?? fallbackKind,
-      onFromUtc,
-      toUtc,
-      source: asString(row.source),
-    });
-  }
-  return runs;
 }
 
 function normalizeAlerts(payload: unknown): ReportAlert[] {
@@ -259,11 +260,21 @@ function normalizeSetpoints(payload: unknown): SetpointBand[] {
     const metric = asString(row.metric) ?? asString(row.key) ?? asString(row.parameterKey);
     if (!metric) continue;
     const appliesRaw = (asString(row.applies) ?? "always").toLowerCase();
-    const applies = appliesRaw === "day" || appliesRaw === "night" ? appliesRaw : "always";
+    const appliesFromKey = metric.includes("night") ? "night" : metric.includes("day") ? "day" : null;
+    const applies = appliesRaw === "day" || appliesRaw === "night" ? appliesRaw : appliesFromKey ?? "always";
+    const unit = (asString(row.unit) ?? "").toLowerCase();
+    let rangeLow = asNumber(row.rangeLow);
+    let rangeHigh = asNumber(row.rangeHigh);
+    const tempMetric = metric.includes("temp") || metric === "temperature" || metric === "airTempC";
+    const fahrenheit = unit.includes("f") || (tempMetric && ((rangeLow ?? 0) > 45 || (rangeHigh ?? 0) > 45));
+    if (tempMetric && fahrenheit) {
+      if (rangeLow !== null) rangeLow = ((rangeLow - 32) * 5) / 9;
+      if (rangeHigh !== null) rangeHigh = ((rangeHigh - 32) * 5) / 9;
+    }
     bands.push({
       metric,
-      rangeLow: asNumber(row.rangeLow),
-      rangeHigh: asNumber(row.rangeHigh),
+      rangeLow,
+      rangeHigh,
       applies,
     });
   }
@@ -296,6 +307,10 @@ export function emptyBundle(nowUtc: string, timezone = DEFAULT_TIMEZONE): Report
     commands: [],
     wattage: null,
     dosingDelivered: false,
+    reportSources: [],
+    lightSchedule: null,
+    phaseNote: null,
+    recordingNotes: [],
   };
 }
 
@@ -306,6 +321,9 @@ export async function loadLiveBundle(
   nowUtc: string,
   timezone: string
 ): Promise<ReportBundle> {
+  const clamped = clampClientRange(fromUtc, toUtc, nowUtc);
+  fromUtc = clamped.fromUtc;
+  toUtc = clamped.toUtc;
   const hours = Math.max(1, Math.round((new Date(toUtc).getTime() - new Date(fromUtc).getTime()) / 3_600_000));
   const recent = hours <= 48;
   const bucket = recent ? "raw" : "hour";
@@ -319,10 +337,8 @@ export async function loadLiveBundle(
     "solutionTemperature",
     "dissolvedOxygen",
     "ppfd",
-    "dli",
     "drainEc",
     "co2",
-    "airQualityAdvisory",
   ];
 
   const qs = (metric: string, useBucket: string) => {
@@ -335,6 +351,8 @@ export async function loadLiveBundle(
     return `/api/history?${params.toString()}`;
   };
 
+  const capabilities = await loadCapabilities(api);
+
   const [
     metricsPayload,
     actuatorsPayload,
@@ -346,12 +364,7 @@ export async function loadLiveBundle(
     profilePayload,
     dosingPayload,
     settingsPayload,
-    dosesPayload,
-    harvestPayload,
-    stagePayload,
-    rssiPayload,
-    rulePayload,
-    commandsPayload,
+    rulesPayload,
   ] = await Promise.all([
     getJsonOptional(api, "/api/metrics"),
     getJsonOptional(api, "/api/actuators"),
@@ -363,18 +376,13 @@ export async function loadLiveBundle(
     getJsonOptional(api, "/api/profile"),
     getJsonOptional(api, "/api/dosing"),
     getJsonOptional(api, "/api/v2/settings"),
-    getJsonOptional(api, "/api/dosing/records"),
-    getJsonOptional(api, "/api/harvests"),
-    getJsonOptional(api, "/api/stages/history"),
-    getJsonOptional(api, "/api/devices/rssi-history"),
-    getJsonOptional(api, "/api/v2/timers/rules/history"),
-    getJsonOptional(api, "/api/actuators/commands"),
+    getJsonOptional(api, "/api/v2/timers/rules"),
   ]);
 
   const historyEntries = await Promise.all(
     historyMetrics.map(async (metric) => {
       const payload = await getJsonOptional(api, qs(metric, metric === "airQuality" && recent ? "raw" : bucket));
-      return [metric, payload ? normalizeHistory(metric, payload) : undefined] as const;
+      return [metric, payload ? normalizeHistory(metric, payload) : undefined, payload] as const;
     })
   );
 
@@ -382,6 +390,9 @@ export async function loadLiveBundle(
   for (const [metric, series] of historyEntries) {
     if (series) history[metric] = series;
   }
+  const airPayload = historyEntries.find(([metric]) => metric === "airQuality")?.[2];
+  const mq135 = mq135Series(airPayload);
+  if (sourceAvailable(capabilities, "mq135History") && mq135) history.airQualityAdvisory = mq135;
 
   const actuators = normalizeActuators(actuatorsPayload).map((item) => ({
     id: item.id,
@@ -392,11 +403,17 @@ export async function loadLiveBundle(
 
   const runLists = await Promise.all(
     actuators.map(async (actuator) => {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(actuator.id)) return [];
       const payload = await getJsonOptional(
         api,
         `/api/actuators/${encodeURIComponent(actuator.id)}/history?from=${encodeURIComponent(fromUtc)}&to=${encodeURIComponent(toUtc)}`
       );
-      return normalizeRuns(payload, actuator.kind, actuator.id);
+      return normalizeActuatorRuns(payload, toUtc).map((run) => ({
+        actuatorId: run.actuatorId ?? actuator.id,
+        actuatorKind: run.actuatorKind ?? actuator.kind,
+        onFromUtc: run.onFromUtc,
+        toUtc: run.toUtc,
+      }));
     })
   );
 
@@ -407,7 +424,36 @@ export async function loadLiveBundle(
 
   const settings = asRecord(settingsPayload);
   const general = asRecord(settings?.general) ?? {};
-  const wattage = readWattage(general);
+  const schedule = lightScheduleFromRules(rulesPayload) ?? lightScheduleFromSettings(settings);
+  const phaseNote = schedule
+    ? "Day and night follow the light schedule."
+    : runLists.flat().some((run) => run.actuatorKind.toLowerCase().includes("light"))
+      ? "Day and night follow recorded light times."
+      : "Day and night use 6:00 AM to 10:00 PM because no light schedule was available.";
+
+  const [commands, ruleHistory, rssiHistory, stageHistory, doses, harvests, wattageRemote] = await Promise.all([
+    sourceAvailable(capabilities, "actuatorCommands") ? fetchActuatorCommands(api, fromUtc, toUtc) : Promise.resolve([]),
+    sourceAvailable(capabilities, "ruleHistory") ? fetchRuleHistory(api, fromUtc, toUtc) : Promise.resolve([]),
+    sourceAvailable(capabilities, "rssiHistory") ? fetchRssiHistory(api, fromUtc, toUtc) : Promise.resolve([]),
+    sourceAvailable(capabilities, "stages") ? fetchStageHistory(api) : Promise.resolve([]),
+    sourceAvailable(capabilities, "dosing") ? fetchDosingRecords(api, fromUtc, toUtc) : Promise.resolve([]),
+    sourceAvailable(capabilities, "harvests") ? fetchHarvests(api, fromUtc, toUtc) : Promise.resolve([]),
+    sourceAvailable(capabilities, "relayWattage") ? fetchRelayWattage(api) : Promise.resolve(null),
+  ]);
+
+  const recordingNotes = [
+    recordingSinceNote(fromUtc, earliestTimestamp(commands.map((item) => item.ts)), formatNoteDate(earliestTimestamp(commands.map((item) => item.ts)), timezone)),
+    recordingSinceNote(fromUtc, earliestTimestamp(ruleHistory.map((item) => item.ts)), formatNoteDate(earliestTimestamp(ruleHistory.map((item) => item.ts)), timezone)),
+    recordingSinceNote(fromUtc, earliestTimestamp(rssiHistory.map((item) => item.ts)), formatNoteDate(earliestTimestamp(rssiHistory.map((item) => item.ts)), timezone)),
+    recordingSinceNote(fromUtc, earliestTimestamp(doses.map((item) => item.ts)), formatNoteDate(earliestTimestamp(doses.map((item) => item.ts)), timezone)),
+    recordingSinceNote(fromUtc, earliestTimestamp(harvests.map((item) => item.date + "T00:00:00.000Z")), formatNoteDate(earliestTimestamp(harvests.map((item) => item.date)), timezone)),
+  ].filter((note): note is string => Boolean(note));
+
+  const wattage = wattageRemote
+    ? { lights: wattageRemote.lights, pump: wattageRemote.pump, fan: wattageRemote.fan, exhaust: wattageRemote.exhaust, pricePerKwh: asNumber(general.energyPricePerKwh) }
+    : sourceAvailable(capabilities, "relayWattage")
+      ? { lights: null, pump: null, fan: null, exhaust: null, pricePerKwh: null }
+      : readWattage(general);
 
   return {
     nowUtc,
@@ -422,15 +468,128 @@ export async function loadLiveBundle(
     calibrations: normalizeCalibrations(calibrationsPayload),
     stills: normalizeStills(stillsPayload),
     setpoints: normalizeSetpoints(profilePayload),
-    doses: normalizeDoses(dosesPayload),
-    harvests: normalizeHarvests(harvestPayload),
-    stageHistory: normalizeStages(stagePayload),
-    rssiHistory: normalizeRssi(rssiPayload),
-    ruleHistory: normalizeRuleHistory(rulePayload),
-    commands: normalizeCommands(commandsPayload),
+    doses: doses.map((dose) => ({
+      id: dose.id,
+      startedUtc: dose.ts,
+      substance: dose.kind,
+      requestedMl: dose.amountMl,
+      deliveredMl: dose.amountMl,
+      status: dose.source,
+      note: dose.note ?? null,
+    })),
+    harvests: harvests.map((row) => ({
+      id: row.id,
+      date: row.date,
+      weightG: row.weightGrams,
+      berryCount: row.count ?? null,
+      cullG: row.grade === "cull" ? row.weightGrams : null,
+      brix: null,
+      grade: row.grade ?? null,
+      note: row.note ?? null,
+    })),
+    stageHistory: stageHistory.map((row) => ({
+      id: row.id,
+      stage: row.stage,
+      startedUtc: row.startedAt,
+      endedUtc: row.endedAt ?? null,
+      note: row.note ?? null,
+    })),
+    rssiHistory: rssiHistory.map((row) => ({
+      nodeId: row.deviceId,
+      name: row.deviceName,
+      timestampUtc: row.ts,
+      dbm: row.rssiDbm,
+    })),
+    ruleHistory: ruleHistory.map((row) => ({
+      id: row.id,
+      ts: row.ts,
+      ruleId: row.ruleId,
+      ruleName: row.ruleName,
+      action: row.action,
+      result: row.result,
+      reason: row.reason ?? null,
+      date: row.ts.slice(0, 10),
+      deviceKind: row.ruleName,
+      plannedOnSeconds: null,
+    })),
+    commands: commands.map((row) => ({
+      id: row.id,
+      actuatorKind: row.actuator,
+      issuedAtUtc: row.ts,
+      succeeded: true,
+      source: row.source,
+      error: null,
+      state: row.state,
+    })),
     wattage,
-    dosingDelivered: started + completed + aborted > 0 || normalizeDoses(dosesPayload).length > 0,
+    dosingDelivered: started + completed + aborted > 0 || doses.length > 0,
+    reportSources: capabilities.reportSources,
+    lightSchedule: schedule,
+    phaseNote,
+    recordingNotes,
   };
+}
+
+function clampClientRange(fromUtc: string, toUtc: string, nowUtc: string): { fromUtc: string; toUtc: string } {
+  let toMs = Math.min(Date.parse(toUtc), Date.parse(nowUtc));
+  let fromMs = Date.parse(fromUtc);
+  const max = 366 * 24 * 3_600_000;
+  if (toMs - fromMs > max) fromMs = toMs - max;
+  if (fromMs > Date.parse(nowUtc)) fromMs = Date.parse(nowUtc) - 60_000;
+  return { fromUtc: new Date(fromMs).toISOString(), toUtc: new Date(toMs).toISOString() };
+}
+
+function formatNoteDate(iso: string | null, timeZone: string): string {
+  if (!iso) return "";
+  return new Date(iso).toLocaleDateString("en-US", { timeZone, month: "short", day: "numeric", year: "numeric" });
+}
+
+function mq135Series(payload: unknown): HistorySeries | null {
+  const record = asRecord(payload);
+  const list = Array.isArray(payload) ? payload : Array.isArray(record?.points) ? (record?.points as unknown[]) : [];
+  const points: HistorySample[] = [];
+  for (const item of list) {
+    const row = asRecord(item);
+    if (!row) continue;
+    const timestampUtc = iso(row.timestampUtc) ?? iso(row.time) ?? iso(row.Time) ?? iso(row.ts);
+    const value =
+      asNumber(row.mq135) ??
+      asNumber(row.mq135Counts) ??
+      asNumber(row.airQuality) ??
+      asNumber(row.smoothed) ??
+      asNumber(row.advisory) ??
+      asNumber(row.airQualityAdvisory);
+    if (!timestampUtc || value === null) continue;
+    points.push({ timestampUtc, value, min: value, max: value, average: value, sampleCount: asNumber(row.sampleCount) });
+  }
+  if (points.length === 0) return null;
+  return { metric: "airQualityAdvisory", bucket: "hour", sensorInstalled: true, points, timeInTargetHours: null, totalHours: null };
+}
+
+function lightScheduleFromRules(payload: unknown): { startMinutes: number; durationHours: number } | null {
+  const rules = normalizeTimerRules(payload).filter((rule) => rule.enabled && String(rule.deviceKind).toLowerCase().includes("light") && rule.mode === "Window" && rule.desiredOn !== false);
+  const rule = rules[0];
+  if (!rule?.startTime || !rule.endTime) return null;
+  const start = parseClockMinutes(rule.startTime);
+  const end = parseClockMinutes(rule.endTime);
+  if (start === null || end === null) return null;
+  const durationHours = ((end - start + 24 * 60) % (24 * 60)) / 60 || 24;
+  return { startMinutes: start, durationHours };
+}
+
+function lightScheduleFromSettings(settings: Record<string, unknown> | null): { startMinutes: number; durationHours: number } | null {
+  const timers = asRecord(settings?.timers);
+  const startText = asString(timers?.photoperiodStart) ?? asString(settings?.photoperiodStart);
+  const hours = asNumber(timers?.photoperiodHours) ?? asNumber(settings?.photoperiodHours);
+  const start = startText ? parseClockMinutes(startText) : null;
+  if (start === null || hours === null) return null;
+  return { startMinutes: start, durationHours: hours };
+}
+
+function parseClockMinutes(value: string): number | null {
+  const match = value.match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
 }
 
 function readWattage(general: Record<string, unknown>): WattageMap | null {
@@ -441,107 +600,6 @@ function readWattage(general: Record<string, unknown>): WattageMap | null {
   const price = asNumber(general.energyPricePerKwh) ?? asNumber(general.pricePerKwh);
   if (lights === null && pump === null && fan === null && exhaust === null) return null;
   return { lights, pump, fan, exhaust, pricePerKwh: price };
-}
-
-function normalizeDoses(payload: unknown): DoseRecord[] {
-  const list = Array.isArray(payload) ? payload : Array.isArray(asRecord(payload)?.records) ? (asRecord(payload)?.records as unknown[]) : [];
-  return list
-    .map((item) => {
-      const row = asRecord(item);
-      if (!row) return null;
-      return {
-        startedUtc: iso(row.startedUtc) ?? iso(row.startedAt) ?? new Date().toISOString(),
-        substance: asString(row.substance) ?? "dose",
-        requestedMl: asNumber(row.requestedMl),
-        deliveredMl: asNumber(row.deliveredMl),
-        status: asString(row.status) ?? "unknown",
-      };
-    })
-    .filter((item): item is DoseRecord => item != null);
-}
-
-function normalizeHarvests(payload: unknown): HarvestEntry[] {
-  const list = Array.isArray(payload) ? payload : [];
-  return list
-    .map((item) => {
-      const row = asRecord(item);
-      if (!row) return null;
-      const date = asString(row.date) ?? iso(row.harvestedUtc)?.slice(0, 10);
-      if (!date) return null;
-      return {
-        date,
-        weightG: asNumber(row.weightG) ?? asNumber(row.weight),
-        berryCount: asNumber(row.berryCount) ?? asNumber(row.count),
-        cullG: asNumber(row.cullG),
-        brix: asNumber(row.brix),
-      };
-    })
-    .filter((item): item is HarvestEntry => item != null);
-}
-
-function normalizeStages(payload: unknown): StageChange[] {
-  const list = Array.isArray(payload) ? payload : [];
-  return list
-    .map((item) => {
-      const row = asRecord(item);
-      if (!row) return null;
-      const stage = asString(row.stage) ?? asString(row.stageKey);
-      const startedUtc = iso(row.startedUtc) ?? iso(row.startUtc);
-      if (!stage || !startedUtc) return null;
-      return { stage, startedUtc, endedUtc: iso(row.endedUtc) ?? iso(row.endUtc) };
-    })
-    .filter((item): item is StageChange => item != null);
-}
-
-function normalizeRssi(payload: unknown): RssiSample[] {
-  const list = Array.isArray(payload) ? payload : [];
-  return list
-    .map((item) => {
-      const row = asRecord(item);
-      if (!row) return null;
-      const dbm = asNumber(row.dbm) ?? asNumber(row.wifiSignalDbm) ?? asNumber(row.rssi);
-      const timestampUtc = iso(row.timestampUtc) ?? iso(row.atUtc);
-      if (dbm === null || !timestampUtc) return null;
-      return {
-        nodeId: asString(row.nodeId) ?? asString(row.deviceId) ?? "device",
-        name: asString(row.name) ?? asString(row.nodeId) ?? "device",
-        timestampUtc,
-        dbm,
-      };
-    })
-    .filter((item): item is RssiSample => item != null);
-}
-
-function normalizeRuleHistory(payload: unknown): RuleHistorySnapshot[] {
-  const list = Array.isArray(payload) ? payload : [];
-  return list
-    .map((item) => {
-      const row = asRecord(item);
-      if (!row) return null;
-      const date = asString(row.date);
-      const deviceKind = asString(row.deviceKind);
-      const plannedOnSeconds = asNumber(row.plannedOnSeconds);
-      if (!date || !deviceKind || plannedOnSeconds === null) return null;
-      return { date, deviceKind, plannedOnSeconds };
-    })
-    .filter((item): item is RuleHistorySnapshot => item != null);
-}
-
-function normalizeCommands(payload: unknown): CommandRecord[] {
-  const list = Array.isArray(payload) ? payload : [];
-  return list
-    .map((item) => {
-      const row = asRecord(item);
-      if (!row) return null;
-      return {
-        actuatorKind: asString(row.actuatorKind) ?? asString(row.kind) ?? "unknown",
-        issuedAtUtc: iso(row.issuedAtUtc) ?? iso(row.issuedAt) ?? new Date().toISOString(),
-        succeeded: row.succeeded !== false,
-        source: asString(row.source),
-        error: asString(row.error),
-      };
-    })
-    .filter((item): item is CommandRecord => item != null);
 }
 
 export function metricInstalled(bundle: ReportBundle, metric: string): boolean {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "../context/AppContext";
 import { formatDateTimeLocalInput } from "../utils/format";
 import { REPORT_BY_ID, REPORT_CATALOG, REPORT_GROUPS, isReportId } from "./catalog";
@@ -12,10 +12,13 @@ import {
   reportSupports,
 } from "./filters";
 import { buildReportFixtureBundle, REPORT_FIXTURE_NOW } from "./fixtures";
+import { loadCapabilities } from "../api/reportSources";
 import { ReportChart } from "./ReportChart";
+import { ReportForms } from "./ReportForms";
 import { ReportTable } from "./ReportTable";
+import { REPORT_LOAD_TIMEOUT_MS, withTimeout } from "./loadTimeout";
 import { emptyBundle, loadLiveBundle } from "./reportsClient";
-import { buildRange, previousRange, resolveReportTimeZone, shiftAnchor } from "./time";
+import { buildRange, canShiftForward, clampRangeToNow, previousRange, resolveReportTimeZone, shiftAnchor } from "./time";
 import { PhaseFilter, RangeMode, ReportBundle, ReportFilters, ReportId } from "./types";
 import "./reports.css";
 
@@ -34,6 +37,9 @@ export const ReportsScreen: React.FC = () => {
   const { demoMode, api, serverClock, serverTimeZone, systemTime, showToast } = useApp();
   const timezone = resolveReportTimeZone(serverTimeZone);
   const nowUtc = demoMode ? REPORT_FIXTURE_NOW : (systemTime?.utcNow ?? serverClock.toISOString());
+  const [retryToken, setRetryToken] = useState(0);
+  const nowRef = useRef(nowUtc);
+  nowRef.current = nowUtc;
   const initialReport = readReportParam();
   const [reportId, setReportId] = useState<ReportId | null>(initialReport);
   const [query, setQuery] = useState("");
@@ -42,6 +48,7 @@ export const ReportsScreen: React.FC = () => {
     initialReport === "R01" || initialReport === "R09" || initialReport === "R14" ? "day" : initialReport ? "week" : "day"
   );
   const [anchorUtc, setAnchorUtc] = useState(nowUtc);
+  const anchoredToServer = useRef(false);
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
   const [phase, setPhase] = useState<PhaseFilter>("all");
@@ -57,10 +64,11 @@ export const ReportsScreen: React.FC = () => {
   const [loading, setLoading] = useState(!demoMode);
   const [showSchedule, setShowSchedule] = useState(false);
 
-  const range = useMemo(
-    () => buildRange(mode, anchorUtc, timezone, customFrom || undefined, customTo || undefined),
-    [mode, anchorUtc, timezone, customFrom, customTo]
-  );
+  const range = useMemo(() => {
+    const built = buildRange(mode, anchorUtc, timezone, customFrom || undefined, customTo || undefined);
+    return clampRangeToNow(built, nowRef.current, timezone);
+  }, [mode, anchorUtc, timezone, customFrom, customTo]);
+  const canGoForward = canShiftForward(anchorUtc, mode, nowUtc, timezone);
 
   const filters: ReportFilters = useMemo(
     () => ({
@@ -76,6 +84,17 @@ export const ReportsScreen: React.FC = () => {
   );
 
   useEffect(() => {
+    if (demoMode || anchoredToServer.current || !systemTime?.utcNow) return;
+    anchoredToServer.current = true;
+    setAnchorUtc(systemTime.utcNow);
+  }, [demoMode, systemTime?.utcNow]);
+
+  useEffect(() => {
+    if (demoMode) return;
+    void loadCapabilities(api);
+  }, [demoMode, api]);
+
+  useEffect(() => {
     if (demoMode) {
       const fixture = { ...buildReportFixtureBundle(), timezone, nowUtc };
       setBundle(fixture);
@@ -84,13 +103,16 @@ export const ReportsScreen: React.FC = () => {
       return;
     }
     let cancelled = false;
+    const generation = retryToken;
     setLoading(true);
+    setLoadError(null);
     const prev = previousRange(range, timezone);
-    const jobs = [loadLiveBundle(api, range.fromUtc, range.toUtc, nowUtc, timezone)];
+    const loadedAt = nowRef.current;
+    const jobs = [loadLiveBundle(api, range.fromUtc, range.toUtc, loadedAt, timezone)];
     if (filters.comparePrevious) {
-      jobs.push(loadLiveBundle(api, prev.fromUtc, prev.toUtc, nowUtc, timezone));
+      jobs.push(loadLiveBundle(api, prev.fromUtc, prev.toUtc, loadedAt, timezone));
     }
-    void Promise.all(jobs)
+    void withTimeout(Promise.all(jobs), REPORT_LOAD_TIMEOUT_MS, "Timed out loading live report data")
       .then(([next, previous]) => {
         if (!cancelled) {
           setBundle(next);
@@ -100,7 +122,7 @@ export const ReportsScreen: React.FC = () => {
       })
       .catch((error: unknown) => {
         if (!cancelled) {
-          setBundle(emptyBundle(nowUtc, timezone));
+          setBundle(emptyBundle(loadedAt, timezone));
           setPreviousBundle(null);
           setLoadError(error instanceof Error ? error.message : "Could not load report data");
         }
@@ -111,7 +133,8 @@ export const ReportsScreen: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [demoMode, api, range.fromUtc, range.toUtc, nowUtc, timezone, filters.comparePrevious]);
+    void generation;
+  }, [demoMode, api, range.fromUtc, range.toUtc, timezone, filters.comparePrevious, retryToken]);
 
   const availabilityOf = (id: ReportId) => liveAvailability(id, bundle);
 
@@ -273,12 +296,16 @@ export const ReportsScreen: React.FC = () => {
             ‹
           </button>
           <span className="num">{range.label}</span>
-          <button type="button" onClick={() => setAnchorUtc(shiftAnchor(anchorUtc, mode, 1, timezone))}>
+          <button
+            type="button"
+            disabled={!canGoForward}
+            onClick={() => setAnchorUtc(shiftAnchor(anchorUtc, mode, 1, timezone))}
+          >
             ›
           </button>
         </div>
         <div className="rpt-seg">
-          {(["day", "week", "custom"] as RangeMode[]).map((item) => (
+          {(["day", "week", "month", "custom"] as RangeMode[]).map((item) => (
             <button
               key={item}
               type="button"
@@ -291,14 +318,21 @@ export const ReportsScreen: React.FC = () => {
                 }
               }}
             >
-              {item === "custom" ? "Custom…" : item === "day" ? "Day" : "Week"}
+              {item === "custom" ? "Custom…" : item === "day" ? "Day" : item === "week" ? "Week" : "Month"}
             </button>
           ))}
         </div>
       </div>
 
       {loading && <div className="rpt-status">Loading live report data…</div>}
-      {loadError && <div className="rpt-status bad">{loadError}</div>}
+      {loadError && (
+        <div className="rpt-status bad">
+          {loadError}{" "}
+          <button type="button" className="rpt-retry" onClick={() => setRetryToken((value) => value + 1)}>
+            Retry
+          </button>
+        </div>
+      )}
 
       {view && (
         <div className="rpt-vmain">
@@ -344,6 +378,22 @@ export const ReportsScreen: React.FC = () => {
                   </div>
                 </section>
                 <ReportTable key={view.id} table={view.table} />
+                <ReportForms
+                  reportId={reportId!}
+                  api={api}
+                  demoMode={demoMode}
+                  wattage={
+                    bundle?.wattage
+                      ? {
+                          lights: bundle.wattage.lights,
+                          pump: bundle.wattage.pump,
+                          fan: bundle.wattage.fan,
+                          exhaust: bundle.wattage.exhaust,
+                        }
+                      : null
+                  }
+                  onSaved={() => setRetryToken((value) => value + 1)}
+                />
               </>
             )}
           </div>

@@ -145,6 +145,18 @@ export function buildRange(
       label: `${formatZonedDate(from.toISOString(), zone)} – ${formatZonedDate(start.toISOString(), zone)} · week`,
     };
   }
+  if (mode === "month") {
+    const parts = zonedParts(start.toISOString(), zone);
+    const from = utcFromZoned(parts.year, parts.month, 1, 0, 0, zone);
+    const nextMonth = parts.month === 12 ? { year: parts.year + 1, month: 1 } : { year: parts.year, month: parts.month + 1 };
+    const to = utcFromZoned(nextMonth.year, nextMonth.month, 1, 0, 0, zone);
+    return {
+      mode,
+      fromUtc: from.toISOString(),
+      toUtc: to.toISOString(),
+      label: `${formatZonedDate(from.toISOString(), zone)} · month`,
+    };
+  }
   const to = startOfNextZonedDay(start.toISOString(), zone);
   return {
     mode: "day",
@@ -154,10 +166,41 @@ export function buildRange(
   };
 }
 
+/** Keep a preset from starting in the future, and never query past `now`. */
+export function clampRangeToNow(range: ReportRange, nowUtc: string, timeZone: string): ReportRange {
+  const zone = resolveReportTimeZone(timeZone);
+  const nowMs = new Date(nowUtc).getTime();
+  let fromMs = new Date(range.fromUtc).getTime();
+  let toMs = new Date(range.toUtc).getTime();
+  if (fromMs > nowMs) {
+    return buildRange(range.mode === "custom" ? "day" : range.mode, nowUtc, zone);
+  }
+  if (toMs > nowMs) toMs = nowMs;
+  if (toMs <= fromMs) toMs = Math.min(nowMs, fromMs + 60_000);
+  return {
+    ...range,
+    fromUtc: new Date(fromMs).toISOString(),
+    toUtc: new Date(toMs).toISOString(),
+  };
+}
+
+export function canShiftForward(anchorUtc: string, mode: RangeMode, nowUtc: string, timeZone: string): boolean {
+  if (mode === "custom") return false;
+  const zone = resolveReportTimeZone(timeZone);
+  const next = buildRange(mode, shiftAnchor(anchorUtc, mode, 1, zone), zone);
+  return new Date(next.fromUtc).getTime() <= new Date(nowUtc).getTime();
+}
+
 export function previousRange(range: ReportRange, timeZone: string): ReportRange {
   const zone = resolveReportTimeZone(timeZone);
   if (range.mode === "week") {
     return buildRange("week", previousZonedDayStart(range.fromUtc, zone).toISOString(), zone);
+  }
+  if (range.mode === "month") {
+    const parts = zonedParts(range.fromUtc, zone);
+    const prev = parts.month === 1 ? { year: parts.year - 1, month: 12 } : { year: parts.year, month: parts.month - 1 };
+    const anchor = utcFromZoned(prev.year, prev.month, 1, 12, 0, zone);
+    return buildRange("month", anchor.toISOString(), zone);
   }
   if (range.mode === "custom") {
     const span = new Date(range.toUtc).getTime() - new Date(range.fromUtc).getTime();
@@ -182,6 +225,13 @@ export function shiftAnchor(anchorUtc: string, mode: RangeMode, direction: -1 | 
       cursor = direction < 0 ? previousZonedDayStart(cursor.toISOString(), zone) : startOfNextZonedDay(cursor.toISOString(), zone);
     }
     return cursor.toISOString();
+  }
+  if (mode === "month") {
+    const parts = zonedParts(start.toISOString(), zone);
+    const month = parts.month + direction;
+    const year = month < 1 ? parts.year - 1 : month > 12 ? parts.year + 1 : parts.year;
+    const wrapped = month < 1 ? 12 : month > 12 ? 1 : month;
+    return utcFromZoned(year, wrapped, 1, 12, 0, zone).toISOString();
   }
   return (direction < 0 ? previousZonedDayStart(start.toISOString(), zone) : startOfNextZonedDay(start.toISOString(), zone)).toISOString();
 }
