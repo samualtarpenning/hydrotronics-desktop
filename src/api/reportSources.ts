@@ -1,9 +1,10 @@
 /**
  * Desktop client for report data sources.
  *
- * Client matches the hydrotronics-api report-source contract. Optional extra
- * fields from the server are ignored. Lists are `{ items, total, page, pageSize }`.
+ * Matches hydrotronics-api PR #23 and stacked PR #24. JSON is camelCase.
+ * Optional extra fields are ignored. Lists are `{ items, total, page, pageSize }`.
  * Range query params are ISO UTC `from` and `to`, clamped to 366 days.
+ * MQ135 history older than the live window is `GET /api/history?metric=airQuality`.
  */
 
 export const REPORT_SOURCE_IDS = [
@@ -19,8 +20,17 @@ export const REPORT_SOURCE_IDS = [
 
 export type ReportSourceId = (typeof REPORT_SOURCE_IDS)[number];
 
+export interface CapabilitySource {
+  id: ReportSourceId;
+  earliest: string | null;
+  latest: string | null;
+  count24h: number;
+}
+
 export interface Capabilities {
   reportSources: ReportSourceId[];
+  /** Present on current servers. Absent on a capabilities payload that only lists ids. */
+  sources: CapabilitySource[];
   /** True when GET /api/capabilities returned 404. Every source is then unavailable. */
   olderServer: boolean;
 }
@@ -32,14 +42,20 @@ export interface PageResult<T> {
   pageSize: number;
 }
 
+export type CommandSource = "manual" | "timer" | "rule" | "system";
+
 export interface ActuatorCommandItem {
   id: string;
   ts: string;
   actuator: "lights" | "pump" | "fan" | "exhaust" | string;
   state: "on" | "off";
-  source: "manual" | "timer" | "rule" | "alarm" | "system";
+  source: CommandSource;
   ruleId?: string;
   user?: string;
+  deviceId?: string;
+  success?: boolean;
+  error?: string;
+  detail?: string;
 }
 
 export interface RuleHistoryItem {
@@ -80,6 +96,10 @@ export interface DosingRecordItem {
   amountMl: number;
   source: "manual" | "auto";
   note?: string;
+  phBefore?: number;
+  phAfter?: number;
+  ecBefore?: number;
+  ecAfter?: number;
 }
 
 export interface HarvestItem {
@@ -124,6 +144,38 @@ export function cachedReportCapabilities(): Capabilities | null {
 
 export function sourceAvailable(capabilities: Capabilities | null, id: ReportSourceId): boolean {
   return Boolean(capabilities?.reportSources.includes(id));
+}
+
+export function sourceEarliest(capabilities: Capabilities | null, id: ReportSourceId): string | null {
+  const row = capabilities?.sources.find((item) => item.id === id);
+  return row?.earliest ?? null;
+}
+
+/** Raise `from` to the source's earliest stored timestamp when that is later. */
+export function clampRangeToEarliest(fromUtc: string, toUtc: string, earliestUtc: string | null | undefined): { fromUtc: string; toUtc: string } {
+  if (!earliestUtc) return { fromUtc, toUtc };
+  const earliestMs = Date.parse(earliestUtc);
+  const fromMs = Date.parse(fromUtc);
+  const toMs = Date.parse(toUtc);
+  if (!Number.isFinite(earliestMs) || !Number.isFinite(fromMs) || !Number.isFinite(toMs)) return { fromUtc, toUtc };
+  if (earliestMs <= fromMs) return { fromUtc, toUtc };
+  if (earliestMs >= toMs) return { fromUtc: toUtc, toUtc };
+  return { fromUtc: new Date(earliestMs).toISOString(), toUtc };
+}
+
+export function commandSourceLabel(source: string | null | undefined): string {
+  if (source === "manual") return "Manual";
+  if (source === "timer") return "Timer";
+  if (source === "rule") return "Rule";
+  if (source === "system") return "System";
+  return "System";
+}
+
+export function ruleResultLabel(result: string, reason?: string | null): string {
+  if (result === "skipped") return reason ? `Skipped: ${reason}` : "Skipped";
+  if (result === "failed") return reason ? `Failed: ${reason}` : "Failed";
+  if (result === "fired") return "Fired";
+  return result;
 }
 
 export function clampHistoryRange(fromUtc: string, toUtc: string, nowUtc?: string): { fromUtc: string; toUtc: string } {
@@ -209,7 +261,21 @@ export function parseCapabilities(payload: unknown): Capabilities {
   const reportSources = raw
     .map((item) => asString(item))
     .filter((item): item is ReportSourceId => item !== null && SOURCE_SET.has(item));
-  return { reportSources, olderServer: false };
+  const sources: CapabilitySource[] = [];
+  if (Array.isArray(record?.sources)) {
+    for (const item of record!.sources) {
+      const row = asRecord(item);
+      const id = asString(row?.id);
+      if (!row || !id || !SOURCE_SET.has(id)) continue;
+      sources.push({
+        id: id as ReportSourceId,
+        earliest: isoUtc(row.earliest),
+        latest: isoUtc(row.latest),
+        count24h: asNumber(row.count24h) ?? 0,
+      });
+    }
+  }
+  return { reportSources, sources, olderServer: false };
 }
 
 export async function loadCapabilities(api: ReportTransport, force = false): Promise<Capabilities> {
@@ -219,17 +285,17 @@ export async function loadCapabilities(api: ReportTransport, force = false): Pro
     try {
       const result = await requestJson(api, "GET", "/api/capabilities");
       if (result.status === 404) {
-        cachedCapabilities = { reportSources: [], olderServer: true };
+        cachedCapabilities = { reportSources: [], sources: [], olderServer: true };
         return cachedCapabilities;
       }
       if (result.status < 200 || result.status >= 300) {
-        cachedCapabilities = { reportSources: [], olderServer: false };
+        cachedCapabilities = { reportSources: [], sources: [], olderServer: false };
         return cachedCapabilities;
       }
       cachedCapabilities = parseCapabilities(result.payload);
       return cachedCapabilities;
     } catch {
-      cachedCapabilities = { reportSources: [], olderServer: false };
+      cachedCapabilities = { reportSources: [], sources: [], olderServer: false };
       return cachedCapabilities;
     } finally {
       capabilitiesInflight = null;
@@ -289,14 +355,15 @@ async function fetchAllPages<T>(
   return items;
 }
 
-function mapCommand(row: Record<string, unknown>): ActuatorCommandItem | null {
+export function mapCommand(row: Record<string, unknown>): ActuatorCommandItem | null {
   const id = asString(row.id);
   const ts = isoUtc(row.ts);
   const actuator = asString(row.actuator);
   const state = asString(row.state);
   const source = asString(row.source);
   if (!id || !ts || !actuator || (state !== "on" && state !== "off")) return null;
-  if (source !== "manual" && source !== "timer" && source !== "rule" && source !== "alarm" && source !== "system") return null;
+  if (source !== "manual" && source !== "timer" && source !== "rule" && source !== "system") return null;
+  const success = row.success;
   return {
     id,
     ts,
@@ -305,10 +372,14 @@ function mapCommand(row: Record<string, unknown>): ActuatorCommandItem | null {
     source,
     ruleId: asString(row.ruleId) ?? undefined,
     user: asString(row.user) ?? undefined,
+    deviceId: asString(row.deviceId) ?? undefined,
+    success: typeof success === "boolean" ? success : undefined,
+    error: asString(row.error) ?? undefined,
+    detail: asString(row.detail) ?? undefined,
   };
 }
 
-function mapRuleHistory(row: Record<string, unknown>): RuleHistoryItem | null {
+export function mapRuleHistory(row: Record<string, unknown>): RuleHistoryItem | null {
   const id = asString(row.id);
   const ts = isoUtc(row.ts);
   const ruleId = asString(row.ruleId);
@@ -320,7 +391,7 @@ function mapRuleHistory(row: Record<string, unknown>): RuleHistoryItem | null {
   return { id, ts, ruleId, ruleName, action, result, reason: asString(row.reason) ?? undefined };
 }
 
-function mapRssi(row: Record<string, unknown>): RssiHistoryItem | null {
+export function mapRssi(row: Record<string, unknown>): RssiHistoryItem | null {
   const ts = isoUtc(row.ts);
   const deviceId = asString(row.deviceId);
   const rssiDbm = asNumber(row.rssiDbm);
@@ -335,7 +406,7 @@ function mapRssi(row: Record<string, unknown>): RssiHistoryItem | null {
   };
 }
 
-function mapStage(row: Record<string, unknown>): StageHistoryItem | null {
+export function mapStage(row: Record<string, unknown>): StageHistoryItem | null {
   const id = asString(row.id);
   const stage = asString(row.stage);
   const startedAt = isoUtc(row.startedAt);
@@ -349,7 +420,7 @@ function mapStage(row: Record<string, unknown>): StageHistoryItem | null {
   };
 }
 
-function mapDose(row: Record<string, unknown>): DosingRecordItem | null {
+export function mapDose(row: Record<string, unknown>): DosingRecordItem | null {
   const id = asString(row.id);
   const ts = isoUtc(row.ts);
   const kind = asString(row.kind);
@@ -357,10 +428,21 @@ function mapDose(row: Record<string, unknown>): DosingRecordItem | null {
   const source = asString(row.source);
   if (!id || !ts || !kind || amountMl === null) return null;
   if (source !== "manual" && source !== "auto") return null;
-  return { id, ts, kind, amountMl, source, note: asString(row.note) ?? undefined };
+  return {
+    id,
+    ts,
+    kind,
+    amountMl,
+    source,
+    note: asString(row.note) ?? undefined,
+    phBefore: asNumber(row.phBefore) ?? undefined,
+    phAfter: asNumber(row.phAfter) ?? undefined,
+    ecBefore: asNumber(row.ecBefore) ?? undefined,
+    ecAfter: asNumber(row.ecAfter) ?? undefined,
+  };
 }
 
-function mapHarvest(row: Record<string, unknown>): HarvestItem | null {
+export function mapHarvest(row: Record<string, unknown>): HarvestItem | null {
   const id = asString(row.id);
   const date = asString(row.date);
   const weightGrams = asNumber(row.weightGrams);
@@ -428,8 +510,9 @@ export async function fetchRssiHistory(
   );
 }
 
-export async function fetchStageHistory(api: ReportTransport): Promise<StageHistoryItem[]> {
-  return fetchAllPages(api, "/api/stages/history", {}, mapStage);
+export async function fetchStageHistory(api: ReportTransport, fromUtc: string, toUtc: string): Promise<StageHistoryItem[]> {
+  const range = clampHistoryRange(fromUtc, toUtc);
+  return fetchAllPages(api, "/api/stages/history", { from: range.fromUtc, to: range.toUtc }, mapStage);
 }
 
 export async function fetchDosingRecords(api: ReportTransport, fromUtc: string, toUtc: string): Promise<DosingRecordItem[]> {
@@ -458,7 +541,7 @@ export function validateDoseInput(input: { kind: string; amountMl: number }): st
 
 export function validateHarvestInput(input: { date: string; weightGrams: number; count?: number; grade?: string }): string | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) return "Enter a harvest date.";
-  if (!Number.isFinite(input.weightGrams) || input.weightGrams <= 0) return "Enter a harvest weight in grams.";
+  if (!Number.isFinite(input.weightGrams) || input.weightGrams < 0) return "Enter a harvest weight in grams.";
   if (input.count !== undefined && (!Number.isFinite(input.count) || input.count < 0)) return "Berry count cannot be negative.";
   if (input.grade && input.grade !== "A" && input.grade !== "B" && input.grade !== "cull") return "Grade must be A, B, or cull.";
   return null;
@@ -487,7 +570,7 @@ async function writeJson(api: ReportTransport, method: string, path: string, bod
 export async function createDose(api: ReportTransport, body: { ts: string; kind: DoseKind; amountMl: number; note?: string }): Promise<void> {
   const error = validateDoseInput(body);
   if (error) throw new Error(error);
-  await writeJson(api, "POST", "/api/dosing/records", { ...body, source: "manual" });
+  await writeJson(api, "POST", "/api/dosing/records", body);
 }
 
 export async function createHarvest(
@@ -518,45 +601,124 @@ export function earliestTimestamp(values: Array<string | undefined | null>): str
 
 /** Fixture payloads for unit tests. Not used on the live path. */
 export const REPORT_SOURCE_FIXTURES = {
-  capabilities: { reportSources: ["actuatorCommands", "ruleHistory", "rssiHistory", "stages", "dosing", "harvests", "mq135History", "relayWattage"], extra: true },
+  capabilities: {
+    reportSources: ["actuatorCommands", "ruleHistory", "rssiHistory", "stages", "dosing", "harvests", "mq135History", "relayWattage"],
+    sources: [
+      { id: "actuatorCommands", earliest: "2026-12-28T06:00:00.000Z", latest: "2026-12-30T18:00:00.000Z", count24h: 4 },
+      { id: "mq135History", earliest: "2026-12-16T12:00:00.000Z", latest: "2026-12-30T22:00:00.000Z", count24h: 24 },
+      { id: "ruleHistory", earliest: null, latest: null, count24h: 0 },
+    ],
+    extra: true,
+  },
   commands: {
     items: [
-      { id: "c1", ts: "2026-12-30T12:00:00.000Z", actuator: "lights", state: "on", source: "timer", ruleId: "r1", ignored: true },
-      { id: "c2", ts: "2026-12-30T13:00:00.000Z", actuator: "pump", state: "on", source: "system" },
+      {
+        id: 12,
+        ts: "2026-12-30T12:00:00.000Z",
+        actuator: "lights",
+        state: "on",
+        source: "timer",
+        ruleId: "0f8c2a1e-6b44-4d2a-9c1f-2b7e0a91d123",
+        user: null,
+        deviceId: "22222222-2222-4222-8222-222222222222",
+        success: true,
+        error: null,
+        detail: "Photoperiod",
+        ignored: true,
+      },
+      {
+        id: 13,
+        ts: "2026-12-30T13:00:00.000Z",
+        actuator: "pump",
+        state: "off",
+        source: "system",
+        ruleId: null,
+        user: null,
+        deviceId: "22222222-2222-4222-8222-222222222222",
+        success: false,
+        error: "Relay did not answer",
+        detail: "Fail-safe",
+      },
     ],
     total: 2,
     page: 1,
     pageSize: 100,
   },
   rules: {
-    items: [{ id: "h1", ts: "2026-12-30T12:00:00.000Z", ruleId: "r1", ruleName: "Daylight", action: "on", result: "fired" }],
-    total: 1,
+    items: [
+      {
+        id: 4,
+        ts: "2026-12-30T12:00:00.000Z",
+        ruleId: "0f8c2a1e-6b44-4d2a-9c1f-2b7e0a91d123",
+        ruleName: "Photoperiod",
+        action: "on",
+        result: "fired",
+        reason: null,
+      },
+      {
+        id: 5,
+        ts: "2026-12-30T12:05:00.000Z",
+        ruleId: "0f8c2a1e-6b44-4d2a-9c1f-2b7e0a91d123",
+        ruleName: "Photoperiod",
+        action: "on",
+        result: "skipped",
+        reason: "condition false",
+      },
+    ],
+    total: 2,
     page: 1,
     pageSize: 100,
   },
   rssi: {
-    items: [{ ts: "2026-12-30T12:00:00.000Z", deviceId: "d1", deviceName: "Canopy", rssiDbm: -62, minDbm: -70, maxDbm: -55 }],
+    items: [
+      {
+        ts: "2026-12-30T12:00:00.000Z",
+        deviceId: "11111111-1111-4111-8111-111111111111",
+        deviceName: "Garden sensors",
+        rssiDbm: -62,
+        minDbm: -70,
+        maxDbm: -55,
+      },
+    ],
     total: 1,
     page: 1,
     pageSize: 100,
   },
   stages: {
-    items: [{ id: "s1", stage: "fruiting", startedAt: "2026-12-01T06:00:00.000Z", note: "Moved indoors" }],
+    items: [{ id: 2, stage: "flowering", startedAt: "2026-12-01T06:00:00.000Z", endedAt: null, note: "buds" }],
     total: 1,
     page: 1,
     pageSize: 100,
   },
   doses: {
-    items: [{ id: "d1", ts: "2026-12-30T15:00:00.000Z", kind: "nutrientA", amountMl: 12, source: "manual", note: "Top up" }],
+    items: [
+      {
+        id: 1,
+        ts: "2026-12-30T15:00:00.000Z",
+        kind: "phDown",
+        amountMl: 2.5,
+        source: "manual",
+        note: "manual",
+        phBefore: 6.4,
+        phAfter: 6.1,
+        ecBefore: null,
+        ecAfter: null,
+      },
+    ],
     total: 1,
     page: 1,
     pageSize: 100,
   },
   harvests: {
-    items: [{ id: "y1", date: "2026-12-30", weightGrams: 240, count: 18, grade: "A" }],
+    items: [{ id: 1, date: "2026-12-30", weightGrams: 120.5, count: 8, grade: "A", note: "first" }],
     total: 1,
     page: 1,
     pageSize: 100,
   },
-  wattage: { lights: 120, pump: 40, fan: 18, exhaust: 22, extra: "ignore" },
+  wattage: { lights: 40, pump: 18, fan: 6, exhaust: null },
+  airQualityHour: {
+    metric: "airQuality",
+    bucket: "hour",
+    points: [{ time: "2026-12-30T12:00:00.000Z", min: 18, max: 26, average: 21, sampleCount: 12 }],
+  },
 };
