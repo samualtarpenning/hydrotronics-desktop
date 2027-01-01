@@ -225,6 +225,9 @@
   height: 100%;
   display: block;
 }
+.trends-plot canvas.trends-plot-hover {
+  pointer-events: none;
+}
 
 .home-spark .band {
   fill: rgba(255, 255, 255, 0.035);

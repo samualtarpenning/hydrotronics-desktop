@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { memo, useEffect, useRef } from "react";
 import { AlertDto, ActuatorRunDto } from "../types/api";
 import {
   SeriesPoint,
@@ -10,13 +10,13 @@ import {
 import { formatClock, formatMonthDayShort } from "../utils/format";
 import { downsampleMinMax, sizeCanvas } from "../utils/downsample";
 import {
+  AlertCluster,
   alertMarkerColor,
   clusterAlertsByBuckets,
-  clusterAtTime,
   criticalGuideClusters,
   groupAlertNames,
 } from "../utils/trendAlarms";
-import { buildRelayTimeline, lightsOffBands, relayIsOnAt } from "../utils/relayTimeline";
+import { RelayTimeline, buildRelayTimeline, lightsOffBands, relayIsOnAt } from "../utils/relayTimeline";
 import { relayDisplayName } from "../utils/actuators";
 
 const LANE_COLORS: Record<string, string> = {
@@ -25,6 +25,8 @@ const LANE_COLORS: Record<string, string> = {
   fan: "#30D158",
   exhaust: "#64D2FF",
 };
+
+export const trendsChartPerf = { staticDraws: 0, hoverDraws: 0, mounts: 0 };
 
 export interface ChartSeries {
   id: TrendMetricId;
@@ -43,6 +45,32 @@ interface ChartLayout {
   left: number;
   right: number;
   plotW: number;
+  plotH: number;
+  top: number;
+  lanesBottom: number;
+  laneTop: number;
+  laneStep: number;
+  laneH: number;
+  cssW: number;
+  cssH: number;
+  ui: number;
+  fromMs: number;
+  toMs: number;
+}
+
+interface PreparedLane {
+  lane: RelayLane;
+  timeline: RelayTimeline;
+}
+
+interface PreparedChart {
+  layout: ChartLayout;
+  yMaps: Record<TrendMetricId, (v: number) => number>;
+  timelines: PreparedLane[];
+  clusters: AlertCluster[];
+  clusterByBucket: Map<number, AlertCluster>;
+  bucketCount: number;
+  sampled: Array<{ id: TrendMetricId; points: SeriesPoint[]; previous?: SeriesPoint[] }>;
 }
 
 function xFor(t: number, from: number, to: number, left: number, width: number): number {
@@ -94,9 +122,8 @@ function strokeSeries(
   dashed: boolean
 ) {
   if (points.length < 2) return;
-  const sampled = downsampleMinMax(points, Math.max(2, Math.floor(width)));
   ctx.beginPath();
-  sampled.forEach((p, i) => {
+  points.forEach((p, i) => {
     const x = xFor(p.t, from, to, left, width);
     const y = yFor(p.value);
     if (i === 0) ctx.moveTo(x, y);
@@ -112,13 +139,7 @@ function strokeSeries(
   ctx.setLineDash([]);
 }
 
-function hatchRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number
-) {
+function hatchRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
   ctx.save();
   ctx.beginPath();
   ctx.rect(x, y, w, h);
@@ -134,7 +155,33 @@ function hatchRect(
   ctx.restore();
 }
 
-export const TrendsChart: React.FC<{
+function sameBand(
+  a: { low: number; high: number } | null,
+  b: { low: number; high: number } | null
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.low === b.low && a.high === b.high;
+}
+
+export function trendsChartPropsEqual(
+  prev: TrendsChartProps,
+  next: TrendsChartProps
+): boolean {
+  return (
+    prev.from.getTime() === next.from.getTime() &&
+    prev.to.getTime() === next.to.getTime() &&
+    prev.series === next.series &&
+    prev.alerts === next.alerts &&
+    prev.lanes === next.lanes &&
+    prev.compare === next.compare &&
+    prev.timeZone === next.timeZone &&
+    prev.resolution === next.resolution &&
+    sameBand(prev.humidityBand, next.humidityBand)
+  );
+}
+
+export interface TrendsChartProps {
   from: Date;
   to: Date;
   series: ChartSeries[];
@@ -144,23 +191,58 @@ export const TrendsChart: React.FC<{
   compare: boolean;
   timeZone?: string;
   resolution?: "raw" | "hourly" | "daily";
-}> = ({ from, to, series, humidityBand, alerts, lanes, compare, timeZone, resolution = "hourly" }) => {
+}
+
+const TrendsChartInner: React.FC<TrendsChartProps> = ({
+  from,
+  to,
+  series,
+  humidityBand,
+  alerts,
+  lanes,
+  compare,
+  timeZone,
+  resolution = "hourly",
+}) => {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const hoverCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const hoverRef = useRef<number | null>(null);
   const frameRef = useRef(0);
-  const layoutRef = useRef<ChartLayout>({ left: 78, right: 128, plotW: 10 });
+  const hoverFrameRef = useRef(0);
+  const layoutRef = useRef<ChartLayout>({
+    left: 78,
+    right: 128,
+    plotW: 10,
+    plotH: 10,
+    top: 16,
+    lanesBottom: 10,
+    laneTop: 10,
+    laneStep: 26,
+    laneH: 18,
+    cssW: 10,
+    cssH: 10,
+    ui: 1,
+    fromMs: 0,
+    toMs: 1,
+  });
+  const preparedRef = useRef<PreparedChart | null>(null);
+
+  useEffect(() => {
+    trendsChartPerf.mounts += 1;
+  }, []);
 
   useEffect(() => {
     const wrap = wrapRef.current;
     const canvas = canvasRef.current;
     if (!wrap || !canvas) return;
 
-    const draw = () => {
+    const drawStatic = () => {
       const cssW = wrap.clientWidth;
       const cssH = wrap.clientHeight;
       const ctx = sizeCanvas(canvas, cssW, cssH);
       if (!ctx || cssW < 8 || cssH < 8) return;
+      trendsChartPerf.staticDraws += 1;
 
       const fromMs = from.getTime();
       const toMs = to.getTime();
@@ -179,7 +261,23 @@ export const TrendsChart: React.FC<{
       const plotW = Math.max(10, cssW - L - R);
       const plotH = Math.max(10, laneTop - T - 12 * ui);
       const lanesBottom = laneTop + Math.max(lanes.length, 1) * laneStep - 6 * ui + laneH;
-      layoutRef.current = { left: L, right: R, plotW };
+      const layout: ChartLayout = {
+        left: L,
+        right: R,
+        plotW,
+        plotH,
+        top: T,
+        lanesBottom,
+        laneTop,
+        laneStep,
+        laneH,
+        cssW,
+        cssH,
+        ui,
+        fromMs,
+        toMs,
+      };
+      layoutRef.current = layout;
 
       const yMaps: Record<TrendMetricId, (v: number) => number> = {
         humidity: yMapper(TREND_METRICS.humidity.minY, TREND_METRICS.humidity.maxY, T, plotH),
@@ -277,7 +375,13 @@ export const TrendsChart: React.FC<{
       if (leftAxis) drawAxis(leftAxis.id, "left");
       if (rightAxis) drawAxis(rightAxis.id, "right");
 
-      for (const s of series) {
+      const sampled = series.map((s) => ({
+        id: s.id,
+        points: downsampleMinMax(s.points, Math.max(2, Math.floor(plotW))),
+        previous: s.previous ? downsampleMinMax(s.previous, Math.max(2, Math.floor(plotW))) : undefined,
+      }));
+
+      for (const s of sampled) {
         const meta = TREND_METRICS[s.id];
         const yFor = yMaps[s.id];
         if (compare && s.previous && s.previous.length > 1) {
@@ -292,12 +396,9 @@ export const TrendsChart: React.FC<{
       const bucketMs = resolution === "raw" ? 5 * 60_000 : resolution === "daily" ? 24 * 3_600_000 : 3_600_000;
       const bucketCount = Math.max(1, Math.min(Math.floor(plotW), Math.ceil((toMs - fromMs) / bucketMs)));
       const clusters = clusterAlertsByBuckets(alerts, fromMs, toMs, bucketCount);
-      const hover = hoverRef.current;
-      const hoverCluster =
-        hover == null ? null : clusterAtTime(clusters, hover, fromMs, toMs, bucketCount);
+      const clusterByBucket = new Map(clusters.map((cluster) => [cluster.bucket, cluster]));
       const guides = criticalGuideClusters(clusters, 10);
       const guideBuckets = new Set(guides.map((cluster) => cluster.bucket));
-      if (hoverCluster) guideBuckets.add(hoverCluster.bucket);
 
       let lastBadgeRight = -Infinity;
       for (const cluster of clusters) {
@@ -386,118 +487,157 @@ export const TrendsChart: React.FC<{
         ctx.fillText(label, xFor(t, fromMs, toMs, L, plotW), cssH - 6 * ui);
       }
 
-      if (hover != null) {
-        const hoverX = xFor(hover, fromMs, toMs, L, plotW);
-        ctx.strokeStyle = "rgba(230,236,243,0.6)";
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(hoverX, T);
-        ctx.lineTo(hoverX, lanesBottom);
-        ctx.stroke();
-        for (const s of series) {
-          const point = nearestPoint(s.points, hover);
-          if (!point) continue;
-          ctx.beginPath();
-          ctx.arc(hoverX, yMaps[s.id](point.value), 5, 0, Math.PI * 2);
-          ctx.fillStyle = TREND_METRICS[s.id].color;
-          ctx.fill();
-          ctx.strokeStyle = "#0B0F14";
-          ctx.lineWidth = 2;
-          ctx.stroke();
-        }
+      preparedRef.current = { layout, yMaps, timelines, clusters, clusterByBucket, bucketCount, sampled };
+      drawHover();
+    };
 
-        const rows = series.map((s) => {
-          const point = nearestPoint(s.points, hover);
-          const meta = TREND_METRICS[s.id];
-          return {
-            label: meta.label,
-            color: meta.color,
-            value: point ? `${point.value.toFixed(meta.digits)} ${meta.unit}` : "—",
-          };
-        });
-        const alarmRows = hoverCluster ? groupAlertNames(hoverCluster.alerts).slice(0, 4) : [];
-        const relayLine = timelines
-          .map(({ lane, timeline }) => {
-            const state = relayIsOnAt(timeline, hover);
-            const label = relayDisplayName(lane.kind, lane.id, lane.name);
-            if (state == null) return `${label} No history`;
-            return `${label} ${state ? "ON" : "OFF"}`;
-          })
-          .join(" · ");
-        const boxW = 270 * ui;
-        const boxH =
-          (36 + rows.length * 20 + (alarmRows.length ? 8 + alarmRows.length * 16 : 0) + (relayLine ? 28 : 8)) * ui;
-        let boxX = hoverX - boxW - 16 * ui;
-        if (boxX < L) boxX = hoverX + 16 * ui;
-        const boxY = T + 24 * ui;
-        ctx.fillStyle = "rgba(13,17,23,0.96)";
-        ctx.strokeStyle = "#3B4657";
+    const drawHover = () => {
+      const hoverCanvas = hoverCanvasRef.current;
+      const prepared = preparedRef.current;
+      if (!hoverCanvas || !prepared) return;
+      const { layout, yMaps, timelines, clusterByBucket, bucketCount } = prepared;
+      const ctx = sizeCanvas(hoverCanvas, layout.cssW, layout.cssH);
+      if (!ctx) return;
+      trendsChartPerf.hoverDraws += 1;
+      ctx.clearRect(0, 0, layout.cssW, layout.cssH);
+      const hover = hoverRef.current;
+      if (hover == null) return;
+
+      const { left: L, plotW, top: T, lanesBottom, ui, fromMs, toMs } = layout;
+      const font = (weight: number, px: number) => `${weight} ${px * ui}px Inter, sans-serif`;
+      const hoverX = xFor(hover, fromMs, toMs, L, plotW);
+      const span = Math.max(1, toMs - fromMs);
+      const bucket = Math.min(bucketCount - 1, Math.max(0, Math.floor(((hover - fromMs) / span) * bucketCount)));
+      const hoverCluster = clusterByBucket.get(bucket) ?? null;
+      if (hoverCluster) {
+        const x = xFor(hoverCluster.t, fromMs, toMs, L, plotW);
+        ctx.strokeStyle = alertMarkerColor(hoverCluster.severity);
+        ctx.globalAlpha = 0.35;
         ctx.lineWidth = 1;
-        roundRect(ctx, boxX, boxY, boxW, boxH, 12);
-        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(x, T + 12 * ui);
+        ctx.lineTo(x, lanesBottom);
         ctx.stroke();
-        ctx.fillStyle = "#F5F7FA";
-        ctx.font = font(700, 14);
+        ctx.globalAlpha = 1;
+      }
+
+      ctx.strokeStyle = "rgba(230,236,243,0.6)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(hoverX, T);
+      ctx.lineTo(hoverX, lanesBottom);
+      ctx.stroke();
+      for (const s of series) {
+        const point = nearestPoint(s.points, hover);
+        if (!point) continue;
+        ctx.beginPath();
+        ctx.arc(hoverX, yMaps[s.id](point.value), 5, 0, Math.PI * 2);
+        ctx.fillStyle = TREND_METRICS[s.id].color;
+        ctx.fill();
+        ctx.strokeStyle = "#0B0F14";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      const rows = series.map((s) => {
+        const point = nearestPoint(s.points, hover);
+        const meta = TREND_METRICS[s.id];
+        return {
+          label: meta.label,
+          color: meta.color,
+          value: point ? `${point.value.toFixed(meta.digits)} ${meta.unit}` : "—",
+        };
+      });
+      const alarmRows = hoverCluster ? groupAlertNames(hoverCluster.alerts).slice(0, 4) : [];
+      const relayLine = timelines
+        .map(({ lane, timeline }) => {
+          const state = relayIsOnAt(timeline, hover);
+          const label = relayDisplayName(lane.kind, lane.id, lane.name);
+          if (state == null) return `${label} No history`;
+          return `${label} ${state ? "ON" : "OFF"}`;
+        })
+        .join(" · ");
+      const boxW = 270 * ui;
+      const boxH =
+        (36 + rows.length * 20 + (alarmRows.length ? 8 + alarmRows.length * 16 : 0) + (relayLine ? 28 : 8)) * ui;
+      let boxX = hoverX - boxW - 16 * ui;
+      if (boxX < L) boxX = hoverX + 16 * ui;
+      const boxY = T + 24 * ui;
+      ctx.fillStyle = "rgba(13,17,23,0.96)";
+      ctx.strokeStyle = "#3B4657";
+      ctx.lineWidth = 1;
+      roundRect(ctx, boxX, boxY, boxW, boxH, 12);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#F5F7FA";
+      ctx.font = font(700, 14);
+      ctx.textAlign = "left";
+      ctx.fillText(formatClock(new Date(hover), false, timeZone), boxX + 14 * ui, boxY + 22 * ui);
+      rows.forEach((row, i) => {
+        const y = boxY + (44 + i * 20) * ui;
+        ctx.beginPath();
+        ctx.arc(boxX + 20 * ui, y - 4 * ui, 4.5 * ui, 0, Math.PI * 2);
+        ctx.fillStyle = row.color;
+        ctx.fill();
+        ctx.fillStyle = "#C3CCD8";
+        ctx.font = font(500, 13);
+        ctx.fillText(row.label, boxX + 32 * ui, y);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.font = font(700, 13.5);
+        ctx.textAlign = "right";
+        ctx.fillText(row.value, boxX + boxW - 14 * ui, y);
         ctx.textAlign = "left";
-        ctx.fillText(formatClock(new Date(hover), false, timeZone), boxX + 14 * ui, boxY + 22 * ui);
-        rows.forEach((row, i) => {
-          const y = boxY + (44 + i * 20) * ui;
-          ctx.beginPath();
-          ctx.arc(boxX + 20 * ui, y - 4 * ui, 4.5 * ui, 0, Math.PI * 2);
-          ctx.fillStyle = row.color;
-          ctx.fill();
-          ctx.fillStyle = "#C3CCD8";
-          ctx.font = font(500, 13);
-          ctx.fillText(row.label, boxX + 32 * ui, y);
-          ctx.fillStyle = "#FFFFFF";
-          ctx.font = font(700, 13.5);
-          ctx.textAlign = "right";
-          ctx.fillText(row.value, boxX + boxW - 14 * ui, y);
-          ctx.textAlign = "left";
-        });
-        alarmRows.forEach((row, i) => {
-          const y = boxY + (44 + rows.length * 20 + 14 + i * 16) * ui;
-          ctx.fillStyle = alertMarkerColor(row.severity);
-          ctx.font = font(600, 11.5);
-          ctx.textAlign = "left";
-          const text = row.count > 1 ? `${row.name} ×${row.count}` : row.name;
-          ctx.fillText(text, boxX + 14 * ui, y);
-        });
-        if (relayLine) {
-          ctx.strokeStyle = "#1F2630";
-          ctx.beginPath();
-          ctx.moveTo(boxX + 14 * ui, boxY + boxH - 22 * ui);
-          ctx.lineTo(boxX + boxW - 14 * ui, boxY + boxH - 22 * ui);
-          ctx.stroke();
-          ctx.fillStyle = "#9BA6B5";
-          ctx.font = font(500, 11.5);
-          ctx.textAlign = "left";
-          ctx.fillText(relayLine, boxX + 14 * ui, boxY + boxH - 8 * ui);
-        }
+      });
+      alarmRows.forEach((row, i) => {
+        const y = boxY + (44 + rows.length * 20 + 14 + i * 16) * ui;
+        ctx.fillStyle = alertMarkerColor(row.severity);
+        ctx.font = font(600, 11.5);
+        ctx.textAlign = "left";
+        const text = row.count > 1 ? `${row.name} ×${row.count}` : row.name;
+        ctx.fillText(text, boxX + 14 * ui, y);
+      });
+      if (relayLine) {
+        ctx.strokeStyle = "#1F2630";
+        ctx.beginPath();
+        ctx.moveTo(boxX + 14 * ui, boxY + boxH - 22 * ui);
+        ctx.lineTo(boxX + boxW - 14 * ui, boxY + boxH - 22 * ui);
+        ctx.stroke();
+        ctx.fillStyle = "#9BA6B5";
+        ctx.font = font(500, 11.5);
+        ctx.textAlign = "left";
+        ctx.fillText(relayLine, boxX + 14 * ui, boxY + boxH - 8 * ui);
       }
     };
 
-    const schedule = () => {
+    const scheduleStatic = () => {
       cancelAnimationFrame(frameRef.current);
-      frameRef.current = requestAnimationFrame(draw);
+      frameRef.current = requestAnimationFrame(drawStatic);
     };
-    draw();
-    const observer = new ResizeObserver(schedule);
+    const scheduleHover = () => {
+      if (hoverFrameRef.current) return;
+      hoverFrameRef.current = requestAnimationFrame(() => {
+        hoverFrameRef.current = 0;
+        drawHover();
+      });
+    };
+
+    drawStatic();
+    const observer = new ResizeObserver(scheduleStatic);
     observer.observe(wrap);
 
     const onMove = (event: MouseEvent) => {
       const rect = wrap.getBoundingClientRect();
       const cssW = wrap.clientWidth;
-      const { left, plotW } = layoutRef.current;
+      const { left, plotW, fromMs, toMs } = layoutRef.current;
       const ratio = (event.clientX - rect.left) / rect.width;
       const x = ratio * cssW;
       const clamped = Math.max(left, Math.min(left + plotW, x));
-      hoverRef.current = from.getTime() + ((clamped - left) / plotW) * (to.getTime() - from.getTime());
-      schedule();
+      hoverRef.current = fromMs + ((clamped - left) / plotW) * (toMs - fromMs);
+      scheduleHover();
     };
     const onLeave = () => {
       hoverRef.current = null;
-      schedule();
+      scheduleHover();
     };
     wrap.addEventListener("mousemove", onMove);
     wrap.addEventListener("mouseleave", onLeave);
@@ -506,15 +646,19 @@ export const TrendsChart: React.FC<{
       wrap.removeEventListener("mousemove", onMove);
       wrap.removeEventListener("mouseleave", onLeave);
       cancelAnimationFrame(frameRef.current);
+      cancelAnimationFrame(hoverFrameRef.current);
     };
   }, [from, to, series, humidityBand, alerts, lanes, compare, timeZone, resolution]);
 
   return (
     <div className="trends-plot" ref={wrapRef}>
       <canvas ref={canvasRef} role="img" aria-label="Trend chart" />
+      <canvas ref={hoverCanvasRef} className="trends-plot-hover" aria-hidden="true" />
     </div>
   );
 };
+
+export const TrendsChart = memo(TrendsChartInner, trendsChartPropsEqual);
 
 function roundRect(
   ctx: CanvasRenderingContext2D,

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { useApp } from "../context/AppContext";
+import { useApp, useClock } from "../context/AppContext";
 import { UpdateConfirmSheet } from "../components/UpdateConfirmSheet";
 import { UpdateSettingsPanel } from "../components/UpdateSettingsPanel";
 import { UpdateStages } from "../components/UpdateStages";
@@ -64,6 +64,11 @@ function versionClass(version: string | null): string {
   return isCommitSha(version) ? "mono" : "";
 }
 
+const UpdatesClockStamp: React.FC = () => {
+  const { serverClock } = useClock();
+  return <span hidden>{serverClock.toISOString()}</span>;
+};
+
 export const UpdatesScreen: React.FC = () => {
   const {
     updatesUnavailable,
@@ -76,7 +81,6 @@ export const UpdatesScreen: React.FC = () => {
     desktopUpdate,
     demoMode,
     demoUpdatesShot,
-    serverClock,
     systemTime,
     actuators,
     focusUpdateTarget,
@@ -644,7 +648,7 @@ export const UpdatesScreen: React.FC = () => {
         />
       )}
       {focusUpdateTarget && <span className="upd-live">{focusUpdateTarget}</span>}
-      <span hidden>{serverClock.toISOString()}</span>
+      <UpdatesClockStamp />
     </div>
   );
 };

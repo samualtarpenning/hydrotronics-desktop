@@ -128,7 +128,6 @@ export interface AppContextValue {
   latencyMs: number;
   latencyHistory: number[];
   lastClockSyncAt: Date | null;
-  serverClock: Date;
   serverTimeZone: string | undefined;
   systemStatus: SystemStatusDto;
   systemTime: SystemTimeDto | null;
@@ -179,7 +178,6 @@ export interface AppContextValue {
   demoRelayShot: "pending" | "timeout" | null;
   relayCommands: RelayCommandMap;
   relayAnnouncement: string;
-  nowMs: number;
   beginRelayCommand: (actuator: ActuatorDto, request: RelayCommandRequest) => number;
   markRelayHttpSuccess: (actuatorId: string, commandId: number) => void;
   observeRelayActuator: (actuator: ActuatorDto, commandId?: number) => void;
@@ -212,6 +210,20 @@ export interface AppContextValue {
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
+
+export interface ClockContextValue {
+  serverClock: Date;
+  nowMs: number;
+}
+
+const ClockContext = createContext<ClockContextValue | null>(null);
+
+let peekedClock = new Date();
+
+/** Latest server clock without subscribing a component to 1 Hz ticks. */
+export function peekServerClock(): Date {
+  return peekedClock;
+}
 
 const DEMO_SHOT_ALERTS: AlertDto[] = [
   ...DEMO_ALERTS,
@@ -913,12 +925,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [writeRelayCommand]
   );
 
-  const refreshTimers = async () => {
+  const serverClockRef = useRef(serverClock);
+  serverClockRef.current = serverClock;
+
+  const refreshTimers = useCallback(async () => {
     if (demoMode) return;
     try {
       const [rules, preview] = await Promise.all([
         api.getTimerRules(),
-        api.getTimerPreview(toIsoDate(serverClock)),
+        api.getTimerPreview(toIsoDate(serverClockRef.current)),
       ]);
       setTimerRules(rules);
       setTimerPreview(preview);
@@ -927,9 +942,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (error) {
       setTimerLoadError(toFriendlyError(error, new Date(), { timer: true }));
     }
-  };
+  }, [api, demoMode]);
 
-  const refreshCamera = async () => {
+  const refreshCamera = useCallback(async () => {
     if (demoMode) return;
     try {
       const [cfg, list] = await Promise.all([
@@ -941,9 +956,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {
       // Handled via connection state
     }
-  };
+  }, [api, demoMode]);
 
-  const refreshAlerts = async () => {
+  const refreshAlerts = useCallback(async () => {
     if (demoMode) return;
     try {
       const list = await api.getAlerts(false);
@@ -951,7 +966,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {
       // Ignore
     }
-  };
+  }, [api, demoMode]);
+
+  const clearTimerLoadError = useCallback(() => setTimerLoadError(null), []);
 
   // Initial data hydration & live connection (no HTTP polling for readings!)
   useEffect(() => {
@@ -1267,112 +1284,194 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [alerts]
   );
 
-  const value: AppContextValue = {
-    demoMode,
-    screen,
-    setScreen,
-    videoSubTab,
-    setVideoSubTab,
-    selectedStillId,
-    setSelectedStillId,
-    config,
-    configReady,
-    startupHydrated,
-    liveAttemptSettled,
-    api,
-    signalRState,
-    liveState: signalRState,
-    latencyMs,
-    latencyHistory,
-    lastClockSyncAt,
-    serverClock,
-    serverTimeZone: resolveServerTimeZone(systemTime, systemStatus),
-    systemStatus,
-    systemTime,
-    readings,
-    dashboardMetrics,
-    actuators,
-    setActuators,
-    timerRules,
-    setTimerRules,
-    timerPreview,
-    setTimerPreview,
-    timerLoadError,
-    clearTimerLoadError: () => setTimerLoadError(null),
-    cameraConfig,
-    stills,
-    setStills,
-    alerts,
-    setAlerts,
-    settings,
-    setSettings,
-    setpoints,
-    setSetpoints,
-    calibrations,
-    activeUnackCount,
-    refreshTimers,
-    refreshCamera,
-    refreshAlerts,
-    toastMessage,
-    showToast,
-    dismissToast,
-    connectionStatus,
-    bannerVisible,
-    controlsPaused,
-    lastHttpStatus,
-    lastHttpFailureKind,
-    lastHttpFailureAt,
-    lastConnectedAt,
-    lastUpdateAt,
-    retryAttempts,
-    nextRetryAt,
-    retrying,
-    retryNow,
-    demoConnection: init.conn,
-    demoPopoverOpen: init.popover,
-    demoDetailsOpen: init.details,
-    timersShot: init.timersShot,
-    timersEpoch,
-    demoRelayShot,
-    relayCommands,
-    relayAnnouncement,
-    nowMs,
-    beginRelayCommand,
-    markRelayHttpSuccess,
-    observeRelayActuator,
-    failRelayCommand,
-    dismissRelayError,
-    updatesUnavailable: updates.updatesUnavailable,
-    updateInventory: updates.updateInventory,
-    updateJob: updates.updateJob,
-    updateSettings: updates.updateSettings,
-    updateChecking: updates.updateChecking,
-    updateSettingsSaved: updates.updateSettingsSaved,
-    updateSettingsError: updates.updateSettingsError,
-    desktopUpdate: updates.desktopUpdate,
-    availableUpdateCount: updates.availableUpdateCount,
-    universalServerVersion,
-    desktopAppVersion,
-    relayUpdating: updates.relayUpdating,
-    focusUpdateTarget: updates.focusUpdateTarget ?? init.focusTarget,
-    setFocusUpdateTarget: updates.setFocusUpdateTarget,
-    demoUpdatesShot: init.updatesShot,
-    checkForUpdates: updates.checkForUpdates,
-    startUpdates: updates.startUpdates,
-    cancelUpdates: updates.cancelUpdates,
-    retryUpdate: updates.retryUpdate,
-    skipUpdate: updates.skipUpdate,
-    saveUpdateSettings: updates.saveUpdateSettings,
-    restartDesktopApp: updates.restartDesktopApp,
-    laterDesktopApp: updates.laterDesktopApp,
-    installAnyway: updates.installAnyway,
-  };
+  const serverTimeZone = resolveServerTimeZone(systemTime, systemStatus);
+  const value = useMemo<AppContextValue>(
+    () => ({
+      demoMode,
+      screen,
+      setScreen,
+      videoSubTab,
+      setVideoSubTab,
+      selectedStillId,
+      setSelectedStillId,
+      config,
+      configReady,
+      startupHydrated,
+      liveAttemptSettled,
+      api,
+      signalRState,
+      liveState: signalRState,
+      latencyMs,
+      latencyHistory,
+      lastClockSyncAt,
+      serverTimeZone,
+      systemStatus,
+      systemTime,
+      readings,
+      dashboardMetrics,
+      actuators,
+      setActuators,
+      timerRules,
+      setTimerRules,
+      timerPreview,
+      setTimerPreview,
+      timerLoadError,
+      clearTimerLoadError,
+      cameraConfig,
+      stills,
+      setStills,
+      alerts,
+      setAlerts,
+      settings,
+      setSettings,
+      setpoints,
+      setSetpoints,
+      calibrations,
+      activeUnackCount,
+      refreshTimers,
+      refreshCamera,
+      refreshAlerts,
+      toastMessage,
+      showToast,
+      dismissToast,
+      connectionStatus,
+      bannerVisible,
+      controlsPaused,
+      lastHttpStatus,
+      lastHttpFailureKind,
+      lastHttpFailureAt,
+      lastConnectedAt,
+      lastUpdateAt,
+      retryAttempts,
+      nextRetryAt,
+      retrying,
+      retryNow,
+      demoConnection: init.conn,
+      demoPopoverOpen: init.popover,
+      demoDetailsOpen: init.details,
+      timersShot: init.timersShot,
+      timersEpoch,
+      demoRelayShot,
+      relayCommands,
+      relayAnnouncement,
+      beginRelayCommand,
+      markRelayHttpSuccess,
+      observeRelayActuator,
+      failRelayCommand,
+      dismissRelayError,
+      updatesUnavailable: updates.updatesUnavailable,
+      updateInventory: updates.updateInventory,
+      updateJob: updates.updateJob,
+      updateSettings: updates.updateSettings,
+      updateChecking: updates.updateChecking,
+      updateSettingsSaved: updates.updateSettingsSaved,
+      updateSettingsError: updates.updateSettingsError,
+      desktopUpdate: updates.desktopUpdate,
+      availableUpdateCount: updates.availableUpdateCount,
+      universalServerVersion,
+      desktopAppVersion,
+      relayUpdating: updates.relayUpdating,
+      focusUpdateTarget: updates.focusUpdateTarget ?? init.focusTarget,
+      setFocusUpdateTarget: updates.setFocusUpdateTarget,
+      demoUpdatesShot: init.updatesShot,
+      checkForUpdates: updates.checkForUpdates,
+      startUpdates: updates.startUpdates,
+      cancelUpdates: updates.cancelUpdates,
+      retryUpdate: updates.retryUpdate,
+      skipUpdate: updates.skipUpdate,
+      saveUpdateSettings: updates.saveUpdateSettings,
+      restartDesktopApp: updates.restartDesktopApp,
+      laterDesktopApp: updates.laterDesktopApp,
+      installAnyway: updates.installAnyway,
+    }),
+    [
+      demoMode,
+      screen,
+      videoSubTab,
+      selectedStillId,
+      config,
+      configReady,
+      startupHydrated,
+      liveAttemptSettled,
+      api,
+      signalRState,
+      latencyMs,
+      latencyHistory,
+      lastClockSyncAt,
+      serverTimeZone,
+      systemStatus,
+      systemTime,
+      readings,
+      dashboardMetrics,
+      actuators,
+      timerRules,
+      timerPreview,
+      timerLoadError,
+      clearTimerLoadError,
+      cameraConfig,
+      stills,
+      alerts,
+      settings,
+      setpoints,
+      calibrations,
+      activeUnackCount,
+      refreshTimers,
+      refreshCamera,
+      refreshAlerts,
+      toastMessage,
+      showToast,
+      dismissToast,
+      connectionStatus,
+      bannerVisible,
+      controlsPaused,
+      lastHttpStatus,
+      lastHttpFailureKind,
+      lastHttpFailureAt,
+      lastConnectedAt,
+      lastUpdateAt,
+      retryAttempts,
+      nextRetryAt,
+      retrying,
+      retryNow,
+      init.conn,
+      init.popover,
+      init.details,
+      init.timersShot,
+      init.focusTarget,
+      init.updatesShot,
+      timersEpoch,
+      demoRelayShot,
+      relayCommands,
+      relayAnnouncement,
+      beginRelayCommand,
+      markRelayHttpSuccess,
+      observeRelayActuator,
+      failRelayCommand,
+      dismissRelayError,
+      updates,
+      universalServerVersion,
+      desktopAppVersion,
+    ]
+  );
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+  peekedClock = serverClock;
+  const clockValue = useMemo<ClockContextValue>(() => ({ serverClock, nowMs }), [serverClock, nowMs]);
+
+  return (
+    <ClockContext.Provider value={clockValue}>
+      <AppContext.Provider value={value}>{children}</AppContext.Provider>
+    </ClockContext.Provider>
+  );
 };
 
 export function useApp(): AppContextValue {
   const ctx = useContext(AppContext);
   if (!ctx) throw new Error("useApp must be used inside AppProvider");
+  return ctx;
+}
+
+export function useClock(): ClockContextValue {
+  const ctx = useContext(ClockContext);
+  if (!ctx) throw new Error("useClock must be used inside AppProvider");
   return ctx;
 }

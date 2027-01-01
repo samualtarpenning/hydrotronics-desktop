@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useApp } from "../context/AppContext";
+import { useApp, useClock } from "../context/AppContext";
 import {
   DayCode,
   DeviceKind,
@@ -123,7 +123,6 @@ export const TimersScreen: React.FC = () => {
   const {
     demoMode,
     api,
-    serverClock,
     actuators,
     setActuators,
     timerRules,
@@ -137,6 +136,7 @@ export const TimersScreen: React.FC = () => {
     systemStatus,
     serverTimeZone,
   } = useApp();
+  const { serverClock } = useClock();
 
   const isDisconnected = controlsPaused;
   const clockTrusted = systemTime?.ntpSynced !== false && systemStatus.clockSynced !== false;

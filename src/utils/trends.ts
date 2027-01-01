@@ -1,10 +1,9 @@
 import { AlertDto, HistoryPointDto } from "../types/api";
 import {
   celsiusToFahrenheit,
-  formatDateTimeLocalInput,
   formatZonedTimestamp,
   parseDateTimeLocalInput,
-  zonedClockParts,
+  zonedParts,
 } from "./format";
 
 export type TrendRangeId = "1h" | "24h" | "7d" | "30d" | "custom";
@@ -172,20 +171,25 @@ function pad2(value: number): string {
 
 /** Bucket start in the server time zone. Daily buckets start at local midnight. */
 export function bucketStartMs(t: number, resolution: TrendResolution, timeZone?: string | null): number {
-  const date = new Date(t);
-  const local = formatDateTimeLocalInput(date, timeZone);
-  const clock = zonedClockParts(date, timeZone);
-  let stamp = local;
-  if (resolution === "daily") stamp = `${local.slice(0, 10)}T00:00`;
-  else if (resolution === "hourly") stamp = `${local.slice(0, 13)}:00`;
-  else stamp = `${local.slice(0, 13)}:${pad2(Math.floor(clock.minutes / 5) * 5)}`;
+  const parts = zonedParts(new Date(t), timeZone);
+  let hour = parts.hour;
+  let minute = parts.minute;
+  if (resolution === "daily") {
+    hour = "00";
+    minute = "00";
+  } else if (resolution === "hourly") {
+    minute = "00";
+  } else {
+    minute = pad2(Math.floor(Number(parts.minute) / 5) * 5);
+  }
+  const stamp = `${parts.year}-${parts.month}-${parts.day}T${hour}:${minute}`;
   return parseDateTimeLocalInput(stamp, timeZone)?.getTime() ?? t;
 }
 
 export function nextBucketStartMs(start: number, resolution: TrendResolution, timeZone?: string | null): number {
   if (resolution === "daily") {
-    const local = formatDateTimeLocalInput(new Date(start + 36 * 3_600_000), timeZone);
-    const nextDay = parseDateTimeLocalInput(`${local.slice(0, 10)}T00:00`, timeZone);
+    const parts = zonedParts(new Date(start + 36 * 3_600_000), timeZone);
+    const nextDay = parseDateTimeLocalInput(`${parts.year}-${parts.month}-${parts.day}T00:00`, timeZone);
     if (nextDay && nextDay.getTime() > start) return nextDay.getTime();
     return start + 24 * 3_600_000;
   }
@@ -315,16 +319,16 @@ export function assignTrendAxes(selected: TrendMetricId[]): TrendAxisAssignment[
 
 export function nearestPoint(series: SeriesPoint[], t: number): SeriesPoint | null {
   if (series.length === 0) return null;
-  let best = series[0];
-  let bestDist = Math.abs(series[0].t - t);
-  for (const point of series) {
-    const dist = Math.abs(point.t - t);
-    if (dist < bestDist) {
-      best = point;
-      bestDist = dist;
-    }
+  let lo = 0;
+  let hi = series.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (series[mid].t < t) lo = mid + 1;
+    else hi = mid;
   }
-  return best;
+  const right = series[lo];
+  const left = series[Math.max(0, lo - 1)];
+  return Math.abs(left.t - t) <= Math.abs(right.t - t) ? left : right;
 }
 
 export function csvEscape(value: string): string {
