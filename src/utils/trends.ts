@@ -18,8 +18,9 @@ export const TREND_RANGE_HOURS: Record<Exclude<TrendRangeId, "custom">, number> 
   "30d": 720,
 };
 
+/** Live GET /api/history accepts bucket=raw|hour|day. Unknown values fall through to hour. */
 export const RESOLUTION_BUCKET: Record<TrendResolution, string> = {
-  raw: "5min",
+  raw: "raw",
   hourly: "hour",
   daily: "day",
 };

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "../context/AppContext";
 import { ActuatorRunDto, HistoryPointDto } from "../types/api";
 import {
@@ -19,7 +19,6 @@ import {
   TrendResolution,
   RESOLUTION_BUCKET,
   alertsInRange,
-  allowedResolutions,
   assignTrendAxes,
   defaultResolution,
   placeSeriesBuckets,
@@ -28,14 +27,13 @@ import {
   compareDelta,
   computeSeriesStats,
   formatStat,
-  previousWindow,
   rangeWindow,
   seriesFromHistory,
 } from "../utils/trends";
 import { isPhFault } from "../utils/homeMetrics";
 import { isLightsKind, relayDisplayName } from "../utils/actuators";
 import { groupRepeatedAlerts } from "../utils/trendAlarms";
-import { actuatorHistoryLookbackStart } from "../utils/relayTimeline";
+import { fetchTrendsHistory, trendsLoadError } from "../utils/trendsLoad";
 import { DEMO_LIVE7D_HISTORY, DEMO_LIVE7D_RUNS } from "../utils/demoData";
 
 const OVERLAY_DEFAULT: TrendMetricId[] = ["humidity", "airTemp", "vpd"];
@@ -64,6 +62,10 @@ export const TrendsScreen: React.FC = () => {
   const [prevHistory, setPrevHistory] = useState<Partial<Record<TrendMetricId, HistoryPointDto[]>>>({});
   const [runs, setRuns] = useState<Record<string, ActuatorRunDto[]>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
+  const clockRef = useRef(serverClock);
+  clockRef.current = serverClock;
+  const actuatorKey = actuators.map((act) => act.id).join(",");
 
   const timeWindow = useMemo(() => {
     const from = customFrom ? parseDateTimeLocalInput(customFrom, serverTimeZone) : null;
@@ -137,73 +139,39 @@ export const TrendsScreen: React.FC = () => {
     }
 
     let cancelled = false;
+    let generation = 0;
     const bucket = RESOLUTION_BUCKET[resolution];
-    const metrics: TrendMetricId[] = ["humidity", "airTemp", "vpd", "ph", "airQuality"];
-    const prev = previousWindow(timeWindow.from, timeWindow.to);
+    const actuatorIds = actuatorKey ? actuatorKey.split(",") : [];
 
-    void Promise.all(
-      metrics.map(async (id) => {
-        const meta = TREND_METRICS[id];
-        const [current, previous] = await Promise.all([
-          api
-            .getHistory(meta.historyMetric, timeWindow.hours, {
-              from: timeWindow.from,
-              to: timeWindow.to,
-              bucket,
-              range: range === "custom" ? undefined : range,
-            })
-            .catch(() => [] as HistoryPointDto[]),
-          compare
-            ? api
-                .getHistory(meta.historyMetric, timeWindow.hours, {
-                  from: prev.from,
-                  to: prev.to,
-                  bucket,
-                })
-                .catch(() => [] as HistoryPointDto[])
-            : Promise.resolve([] as HistoryPointDto[]),
-        ]);
-        return { id, current, previous };
-      })
-    )
-      .then(async (rows) => {
-        if (cancelled) return;
-        const next: Partial<Record<TrendMetricId, HistoryPointDto[]>> = {};
-        const nextPrev: Partial<Record<TrendMetricId, HistoryPointDto[]>> = {};
-        for (const row of rows) {
-          next[row.id] = row.current;
-          nextPrev[row.id] = row.previous;
-        }
-        setHistory(next);
-        setPrevHistory(nextPrev);
-        setLoadError(null);
-
-        const lookbackFrom = actuatorHistoryLookbackStart(
-          timeWindow.from,
-          timeWindow.to.getTime() - timeWindow.from.getTime()
-        );
-        const runEntries = await Promise.all(
-          actuators.map(async (act) => {
-            const list = await api
-              .getActuatorHistory(act.id, lookbackFrom, timeWindow.to)
-              .catch(() => [] as ActuatorRunDto[]);
-            return [act.id, list] as const;
-          })
-        );
-        if (!cancelled) {
-          const map: Record<string, ActuatorRunDto[]> = {};
-          for (const [id, list] of runEntries) map[id] = list;
-          setRuns(map);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setLoadError("History is not available right now.");
+    const load = async () => {
+      const gen = ++generation;
+      const customFromDate = customFrom ? parseDateTimeLocalInput(customFrom, serverTimeZone) : null;
+      const customToDate = customTo ? parseDateTimeLocalInput(customTo, serverTimeZone) : null;
+      const win = rangeWindow(range, clockRef.current, customFromDate, customToDate);
+      const result = await fetchTrendsHistory(api, {
+        from: win.from,
+        to: win.to,
+        hours: win.hours,
+        bucket,
+        compare,
+        actuatorIds,
       });
+      if (cancelled || gen !== generation) return;
+      setHistory((prev) => ({ ...prev, ...result.history }));
+      setPrevHistory((prev) => ({ ...prev, ...result.prevHistory }));
+      setRuns((prev) => ({ ...prev, ...result.runs }));
+      setLoadError(trendsLoadError(result.failures));
+    };
+
+    void load();
+    const refresh =
+      range === "custom" ? null : window.setInterval(() => void load(), 60_000);
 
     return () => {
       cancelled = true;
+      if (refresh != null) window.clearInterval(refresh);
     };
-  }, [demoMode, api, timeWindow.from, timeWindow.to, timeWindow.hours, resolution, compare, range, actuators, serverClock, serverTimeZone]);
+  }, [demoMode, api, range, customFrom, customTo, resolution, compare, actuatorKey, reloadToken, serverTimeZone]);
 
   const metricMeta = (id: TrendMetricId) => {
     const key = id === "airTemp" ? "temperature" : id === "humidity" ? "humidity" : id;
@@ -428,7 +396,14 @@ export const TrendsScreen: React.FC = () => {
               </span>
             </div>
           </div>
-          {loadError && <div className="trends-empty">{loadError}</div>}
+          {loadError && (
+            <div className="trends-load-error" role="alert">
+              <span>{loadError}</span>
+              <button type="button" onClick={() => setReloadToken((n) => n + 1)}>
+                Retry
+              </button>
+            </div>
+          )}
           <TrendsChart
             from={timeWindow.from}
             to={timeWindow.to}
