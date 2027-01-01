@@ -98,7 +98,7 @@ const ENTRIES: ReportCatalogEntry[] = [
     groupLabel: "Air quality",
     catalogAvailability: "needs-data",
     libraryNote: "Needs stored MQ135 history",
-    missing: "Backend must persist MQ135 advisory values beyond 48 h",
+    missing: "Stored air-quality history is not available yet",
     limitation: null,
   },
   {
@@ -148,7 +148,7 @@ const ENTRIES: ReportCatalogEntry[] = [
     groupLabel: "Equipment",
     catalogAvailability: "needs-data",
     libraryNote: "Needs schedule history",
-    missing: "Backend rule-history snapshots",
+    missing: "Timer history is not being recorded yet",
     limitation: null,
   },
   {
@@ -168,7 +168,7 @@ const ENTRIES: ReportCatalogEntry[] = [
     groupLabel: "Equipment",
     catalogAvailability: "needs-data",
     libraryNote: "Needs relay wattage",
-    missing: "Relay wattage input (backend or settings)",
+    missing: "Relay wattage has not been entered yet",
     limitation: null,
   },
   {
@@ -218,7 +218,7 @@ const ENTRIES: ReportCatalogEntry[] = [
     groupLabel: "Devices",
     catalogAvailability: "needs-data",
     libraryNote: "Needs RSSI history",
-    missing: "Backend RSSI history",
+    missing: "Wi-Fi signal history is not being recorded yet",
     limitation: null,
   },
   {
@@ -238,7 +238,7 @@ const ENTRIES: ReportCatalogEntry[] = [
     groupLabel: "Crop",
     catalogAvailability: "needs-data",
     libraryNote: "Needs stage history",
-    missing: "Backend stage-change history",
+    missing: "Crop stage history is not being recorded yet",
     limitation: null,
   },
   {
@@ -268,7 +268,7 @@ const ENTRIES: ReportCatalogEntry[] = [
     groupLabel: "Crop",
     catalogAvailability: "needs-data",
     libraryNote: "No dosing hardware",
-    missing: "No dosing hardware; this API delivers no doses",
+    missing: "Dose records are not available yet",
     limitation: null,
   },
   {
@@ -278,7 +278,7 @@ const ENTRIES: ReportCatalogEntry[] = [
     groupLabel: "Crop",
     catalogAvailability: "needs-data",
     libraryNote: "Needs harvest entries",
-    missing: "Harvest entries (new backend data)",
+    missing: "Harvest records are not available yet",
     limitation: null,
   },
   {
@@ -288,7 +288,7 @@ const ENTRIES: ReportCatalogEntry[] = [
     groupLabel: "Crop",
     catalogAvailability: "needs-data",
     libraryNote: "Needs harvest entries",
-    missing: "Harvest entries (new backend data)",
+    missing: "Harvest records are not available yet",
     limitation: null,
   },
   {

@@ -64,6 +64,11 @@ const RELAYS = [
   { kind: "exhaust", label: "Exhaust", color: "#BF5AF2" },
 ];
 
+function formatHarvestWeight(grams: number): string {
+  const oz = grams / 28.349523125;
+  return `${grams.toFixed(0)} g / ${oz.toFixed(1)} oz`;
+}
+
 function emptyChart(title: string): ReportChartModel {
   return { kind: "empty", title, labels: [], series: [], legend: [] };
 }
@@ -85,15 +90,15 @@ function needsDataFilled(id: ReportId, bundle: ReportBundle): boolean {
     case "R08":
       return metricInstalled(bundle, "ppfd") || metricInstalled(bundle, "dli") || seriesHasPoints(bundle, "ppfd") || seriesHasPoints(bundle, "dli");
     case "R10":
-      return bundle.history.airQualityAdvisory !== undefined && seriesHasPoints(bundle, "airQualityAdvisory");
+      return bundle.reportSources.includes("mq135History") && seriesHasPoints(bundle, "airQualityAdvisory");
     case "R15":
-      return bundle.ruleHistory.length > 0;
+      return bundle.reportSources.includes("ruleHistory");
     case "R17":
-      return bundle.wattage !== null;
+      return bundle.reportSources.includes("relayWattage") || bundle.wattage !== null;
     case "R22":
-      return bundle.rssiHistory.length > 0;
+      return bundle.reportSources.includes("rssiHistory") && bundle.rssiHistory.length > 0;
     case "R24":
-      return bundle.stageHistory.length > 0;
+      return bundle.reportSources.includes("stages");
     case "R25":
       return metricInstalled(bundle, "ec") || seriesHasPoints(bundle, "ec") || seriesHasPoints(bundle, "drainEc");
     case "R26":
@@ -104,10 +109,10 @@ function needsDataFilled(id: ReportId, bundle: ReportBundle): boolean {
         seriesHasPoints(bundle, "dissolvedOxygen")
       );
     case "R27":
-      return bundle.doses.length > 0 || bundle.dosingDelivered;
+      return bundle.reportSources.includes("dosing");
     case "R28":
     case "R29":
-      return bundle.harvests.length > 0;
+      return bundle.reportSources.includes("harvests");
     default:
       return true;
   }
@@ -154,7 +159,7 @@ function pointsInRange(points: HistorySample[], range: ReportRange, filters: Rep
     const t = new Date(point.timestampUtc).getTime();
     if (t < from || t >= to) return false;
     if (filters.phase === "all") return true;
-    return phaseOf(point.timestampUtc, bundle.runs, bundle.timezone) === filters.phase;
+    return phaseOf(point.timestampUtc, bundle.runs, bundle.timezone, bundle.lightSchedule) === filters.phase;
   });
 }
 
@@ -171,8 +176,8 @@ function dayNightStats(bundle: ReportBundle, range: ReportRange, metric: string)
     const t = new Date(point.timestampUtc).getTime();
     return t >= new Date(range.fromUtc).getTime() && t < new Date(range.toUtc).getTime();
   });
-  const day = points.filter((point) => phaseOf(point.timestampUtc, bundle.runs, bundle.timezone) === "day");
-  const night = points.filter((point) => phaseOf(point.timestampUtc, bundle.runs, bundle.timezone) === "night");
+  const day = points.filter((point) => phaseOf(point.timestampUtc, bundle.runs, bundle.timezone, bundle.lightSchedule) === "day");
+  const night = points.filter((point) => phaseOf(point.timestampUtc, bundle.runs, bundle.timezone, bundle.lightSchedule) === "night");
   return { points, day, night };
 }
 
@@ -255,7 +260,7 @@ function buildR01(bundle: ReportBundle, range: ReportRange, filters: ReportFilte
   const nightRanges: Array<{ fromIndex: number; toIndex: number }> = [];
   let nightStart: number | null = null;
   chartPoints.forEach((point, index) => {
-    const night = phaseOf(point.timestampUtc, bundle.runs, bundle.timezone) === "night";
+    const night = phaseOf(point.timestampUtc, bundle.runs, bundle.timezone, bundle.lightSchedule) === "night";
     if (night && nightStart === null) nightStart = index;
     if (!night && nightStart !== null) {
       nightRanges.push({ fromIndex: nightStart, toIndex: index });
@@ -369,7 +374,7 @@ function buildR01(bundle: ReportBundle, range: ReportRange, filters: ReportFilte
         t === null ? "" : (tempFNumber(t) ?? 0).toFixed(2),
         h === null || h === undefined ? "" : h.toFixed(2),
         v ? String(sampleValue(v) ?? "") : "",
-        phaseOf(point.timestampUtc, bundle.runs, bundle.timezone),
+        phaseOf(point.timestampUtc, bundle.runs, bundle.timezone, bundle.lightSchedule),
       ];
     }),
     defaultMode: "day",
@@ -380,8 +385,8 @@ function dailyPhaseMeans(bundle: ReportBundle, range: ReportRange, metric: strin
   const days = enumerateDays(range.fromUtc, range.toUtc, bundle.timezone);
   return days.map((day) => {
     const points = seriesPoints(bundle.history[metric]).filter((point) => zonedDateKey(point.timestampUtc, bundle.timezone) === day);
-    const dayPts = points.filter((point) => phaseOf(point.timestampUtc, bundle.runs, bundle.timezone) === "day");
-    const nightPts = points.filter((point) => phaseOf(point.timestampUtc, bundle.runs, bundle.timezone) === "night");
+    const dayPts = points.filter((point) => phaseOf(point.timestampUtc, bundle.runs, bundle.timezone, bundle.lightSchedule) === "day");
+    const nightPts = points.filter((point) => phaseOf(point.timestampUtc, bundle.runs, bundle.timezone, bundle.lightSchedule) === "night");
     return { day, dayPts, nightPts, points };
   });
 }
@@ -451,8 +456,10 @@ function buildR03(bundle: ReportBundle, range: ReportRange): ReportViewModel {
       const band = resolvedBand(bundle.setpoints, param.metric, param.phase);
       const points = seriesPoints(bundle.history[param.metric]).filter(
         (point) =>
+          new Date(point.timestampUtc).getTime() >= new Date(range.fromUtc).getTime() &&
+          new Date(point.timestampUtc).getTime() < new Date(range.toUtc).getTime() &&
           zonedDateKey(point.timestampUtc, bundle.timezone) === day &&
-          phaseOf(point.timestampUtc, bundle.runs, bundle.timezone) === param.phase
+          phaseOf(point.timestampUtc, bundle.runs, bundle.timezone, bundle.lightSchedule) === param.phase
       );
       const pct = inRangePct(points, band.low, band.high);
       return { row, col, value: pct, label: pct === null ? "—" : `${pct.toFixed(0)}` };
@@ -461,7 +468,10 @@ function buildR03(bundle: ReportBundle, range: ReportRange): ReportViewModel {
   const week = params.map((param) => {
     const band = resolvedBand(bundle.setpoints, param.metric, param.phase);
     const points = seriesPoints(bundle.history[param.metric]).filter(
-      (point) => phaseOf(point.timestampUtc, bundle.runs, bundle.timezone) === param.phase
+      (point) =>
+        new Date(point.timestampUtc).getTime() >= new Date(range.fromUtc).getTime() &&
+        new Date(point.timestampUtc).getTime() < new Date(range.toUtc).getTime() &&
+        phaseOf(point.timestampUtc, bundle.runs, bundle.timezone, bundle.lightSchedule) === param.phase
     );
     return inRangePct(points, band.low, band.high);
   });
@@ -470,7 +480,7 @@ function buildR03(bundle: ReportBundle, range: ReportRange): ReportViewModel {
     title: REPORT_BY_ID.R03.title,
     groupLabel: "Environment",
     availability: "available",
-    limitation: REPORT_BY_ID.R03.limitation,
+    limitation: [REPORT_BY_ID.R03.limitation, bundle.phaseNote].filter(Boolean).join(" "),
     empty: null,
     kpis: params.slice(0, 4).map((param, index) => kpi(param.label, formatPct(week[index]), "Time in target")),
     chart: {
@@ -506,20 +516,51 @@ function buildR03(bundle: ReportBundle, range: ReportRange): ReportViewModel {
   };
 }
 
+function hourlyMeanF(points: HistorySample[], day: string, hour: number, timeZone: string): number | null {
+  const values = points
+    .filter((item) => zonedDateKey(item.timestampUtc, timeZone) === day && zonedParts(item.timestampUtc, timeZone).hour === hour)
+    .map((item) => tempFNumber(sampleValue(item)))
+    .filter((value): value is number => value !== null);
+  return mean(values);
+}
+
 function buildR04(bundle: ReportBundle, range: ReportRange): ReportViewModel {
   const days = enumerateDays(range.fromUtc, range.toUtc, bundle.timezone);
   const hours = Array.from({ length: 24 }, (_, hour) => hour);
+  const points = seriesPoints(bundle.history.temperature).filter((item) => {
+    const t = new Date(item.timestampUtc).getTime();
+    return t >= new Date(range.fromUtc).getTime() && t < new Date(range.toUtc).getTime();
+  });
   const cells = days.flatMap((day, row) =>
     hours.map((hour, col) => {
-      const point = seriesPoints(bundle.history.temperature).find((item) => {
-        const parts = zonedParts(item.timestampUtc, bundle.timezone);
-        return zonedDateKey(item.timestampUtc, bundle.timezone) === day && parts.hour === hour;
-      });
-      const value = point ? tempFNumber(sampleValue(point)) : null;
+      const value = hourlyMeanF(points, day, hour, bundle.timezone);
       return { row, col, value, label: value === null ? "" : value.toFixed(0) };
     })
   );
   const vals = cells.map((item) => item.value).filter((value): value is number => value !== null);
+  const coveredHours = cells.filter((item) => item.value !== null).length;
+  const expectedHours = Math.max(1, Math.round(hoursBetween(range.fromUtc, range.toUtc)));
+  if (vals.length === 0) {
+    return {
+      id: "R04",
+      title: REPORT_BY_ID.R04.title,
+      groupLabel: "Environment",
+      availability: "available",
+      limitation: null,
+      empty: {
+        heading: "No temperature history",
+        missing: "No hourly temperature readings in this server-time range",
+        detail: "The heatmap fills in when history returns readings for these hours.",
+        willShow: "Hour-by-day temperature heatmap and table.",
+      },
+      kpis: [],
+      chart: emptyChart("Hour × day air temperature"),
+      table: emptyTable("Hourly mean"),
+      csvHeaders: ["day"],
+      csvRows: [],
+      defaultMode: "week",
+    };
+  }
   return {
     id: "R04",
     title: REPORT_BY_ID.R04.title,
@@ -531,7 +572,7 @@ function buildR04(bundle: ReportBundle, range: ReportRange): ReportViewModel {
       kpi("Min", vals.length ? `${Math.min(...vals).toFixed(1)} °F` : "—", "Hourly means"),
       kpi("Max", vals.length ? `${Math.max(...vals).toFixed(1)} °F` : "—", "Hourly means"),
       kpi("Days", String(days.length), range.label),
-      kpi("Coverage", formatPct(coveragePct(bundle.history.temperature, expectedHourCount(range.fromUtc, range.toUtc))), "Temperature hours"),
+      kpi("Coverage", formatPct((coveredHours / expectedHours) * 100), "Temperature hours"),
     ],
     chart: {
       kind: "heatmap",
@@ -610,7 +651,7 @@ function buildR05(bundle: ReportBundle, range: ReportRange): ReportViewModel {
         cell(formatTempF(row.nightMean)),
         cell(row.dif === null ? "—" : `${row.dif.toFixed(2)} °C`),
         cell(formatTempF(row.avg)),
-        cell(formatPct(row.points.length ? (row.points.filter((p) => sampleValue(p) !== null).length / 24) * 100 : 0)),
+        cell(row.points.length ? formatPct((row.points.filter((p) => sampleValue(p) !== null).length / 24) * 100) : "—"),
       ]),
     },
     csvHeaders: ["day", "dayMeanC", "nightMeanC", "difC", "avgC"],
@@ -899,8 +940,8 @@ function buildR13(bundle: ReportBundle, range: ReportRange): ReportViewModel {
     const bounds = dayBounds(day, bundle.timezone, range);
     const runs = pumpRuns(bundle, { ...range, fromUtc: bounds.from, toUtc: bounds.to });
     const minutes = runs.reduce((sum, run) => sum + hoursBetween(run.onFromUtc, run.toUtc) * 60, 0);
-    const planned = bundle.ruleHistory.find((item) => item.date === day && item.deviceKind === "pump");
-    return { day, completed: runs.length, minutes, planned: planned ? Math.round(planned.plannedOnSeconds / 180) : null };
+    const planned = bundle.ruleHistory.filter((item) => item.date === day && item.result === "fired").length;
+    return { day, completed: runs.length, minutes, planned: bundle.ruleHistory.length ? planned : null };
   });
   return {
     id: "R13",
@@ -1338,7 +1379,7 @@ function buildR30(bundle: ReportBundle, range: ReportRange): ReportViewModel {
     const night = pairs.filter(
       (pair) =>
         zonedDateKey(pair.timestampUtc, bundle.timezone) === day &&
-        phaseOf(pair.timestampUtc, bundle.runs, bundle.timezone) === "night"
+        phaseOf(pair.timestampUtc, bundle.runs, bundle.timezone, bundle.lightSchedule) === "night"
     );
     const wet = night.filter((pair) => pair.humidityPct >= 95 || pair.tempC - dewPointC(pair.tempC, pair.humidityPct) <= 1);
     return {
@@ -1427,7 +1468,7 @@ function buildR32(bundle: ReportBundle, range: ReportRange): ReportViewModel {
     const night = pairs.filter(
       (pair) =>
         zonedDateKey(pair.timestampUtc, bundle.timezone) === day &&
-        phaseOf(pair.timestampUtc, bundle.runs, bundle.timezone) === "night"
+        phaseOf(pair.timestampUtc, bundle.runs, bundle.timezone, bundle.lightSchedule) === "night"
     );
     const highRh = night.filter((pair) => pair.humidityPct >= 93);
     const lowVpd = night.filter((pair) => vpdKpa(pair.tempC, pair.humidityPct) <= 0.1);
@@ -1817,7 +1858,7 @@ function buildNeedsDataReport(id: ReportId, bundle: ReportBundle, range: ReportR
       title: entry.title,
       groupLabel: "Crop",
       availability: "available",
-      limitation: null,
+      limitation: bundle.recordingNotes[0] ?? null,
       empty: null,
       kpis: [
         kpi("Doses", String(bundle.doses.length), "Recorded"),
@@ -1863,7 +1904,7 @@ function buildNeedsDataReport(id: ReportId, bundle: ReportBundle, range: ReportR
         empty: null,
         kpis: [
           kpi("Pickings", String(harvests.length), range.label),
-          kpi("Total", `${harvests.reduce((sum, row) => sum + (row.weightG ?? 0), 0).toFixed(0)} g`, "Harvest weight"),
+          kpi("Total", formatHarvestWeight(harvests.reduce((sum, row) => sum + (row.weightG ?? 0), 0)), "Harvest weight"),
           kpi("Mean berry", "—", "When count is present"),
           kpi("Cull", `${harvests.reduce((sum, row) => sum + (row.cullG ?? 0), 0).toFixed(0)} g`, "Waste"),
         ],
@@ -1875,16 +1916,16 @@ function buildNeedsDataReport(id: ReportId, bundle: ReportBundle, range: ReportR
         ),
         table: {
           title: "Harvest log",
-          columns: ["Date", "Harvest g", "Berries", "Cull g", "Brix", "Cumulative g"],
+          columns: ["Date", "Weight", "Berries", "Grade", "Note", "Cumulative"],
           rows: harvests.map((row) => {
             cumulative += row.weightG ?? 0;
             return [
               cell(row.date),
-              cell(row.weightG === null ? "—" : row.weightG.toFixed(0)),
+              cell(row.weightG === null ? "—" : formatHarvestWeight(row.weightG)),
               cell(row.berryCount === null ? "—" : String(row.berryCount)),
-              cell(row.cullG === null ? "—" : row.cullG.toFixed(0)),
-              cell(row.brix === null ? "—" : row.brix.toFixed(1)),
-              cell(cumulative.toFixed(0)),
+              cell(row.grade ?? "—"),
+              cell(row.note ?? "—"),
+              cell(formatHarvestWeight(cumulative)),
             ];
           }),
         },
@@ -1897,7 +1938,7 @@ function buildNeedsDataReport(id: ReportId, bundle: ReportBundle, range: ReportR
     const ys: number[] = [];
     for (const harvest of harvests) {
       ys.push(harvest.weightG ?? 0);
-      xs.push(harvest.brix ?? 0);
+      xs.push(harvest.berryCount ?? 0);
     }
     return {
       id,
@@ -1908,7 +1949,7 @@ function buildNeedsDataReport(id: ReportId, bundle: ReportBundle, range: ReportR
       empty: null,
       kpis: [
         kpi("n", String(harvests.length), "Pickings"),
-        kpi("Pearson r", pearson(xs, ys)?.toFixed(2) ?? "—", "Yield vs Brix when present"),
+        kpi("Pearson r", pearson(xs, ys)?.toFixed(2) ?? "—", "Yield vs berry count when present"),
         kpi("Mean yield", `${(mean(ys) ?? 0).toFixed(0)} g`, "Harvest"),
         kpi("Environment", "Joined", "Uses stored history"),
       ],
@@ -1917,16 +1958,21 @@ function buildNeedsDataReport(id: ReportId, bundle: ReportBundle, range: ReportR
         title: "Yield vs environment",
         labels: [],
         series: [],
-        scatter: harvests.map((row) => ({ x: row.brix ?? 0, y: row.weightG ?? 0 })),
+        scatter: harvests.map((row) => ({ x: row.berryCount ?? 0, y: row.weightG ?? 0 })),
         legend: [{ label: "Harvest g", color: "#30D158", kind: "marker" }],
       },
       table: {
         title: "Yield correlation",
-        columns: ["Date", "Harvest g", "Brix"],
-        rows: harvests.map((row) => [cell(row.date), cell(String(row.weightG ?? "—")), cell(String(row.brix ?? "—"))]),
+        columns: ["Date", "Weight", "Berries", "Grade"],
+        rows: harvests.map((row) => [
+          cell(row.date),
+          cell(row.weightG === null ? "—" : formatHarvestWeight(row.weightG)),
+          cell(row.berryCount === null ? "—" : String(row.berryCount)),
+          cell(row.grade ?? "—"),
+        ]),
       },
-      csvHeaders: ["date", "weightG", "brix"],
-      csvRows: harvests.map((row) => [row.date, String(row.weightG ?? ""), String(row.brix ?? "")]),
+      csvHeaders: ["date", "weightG", "berryCount", "grade"],
+      csvRows: harvests.map((row) => [row.date, String(row.weightG ?? ""), String(row.berryCount ?? ""), row.grade ?? ""]),
       defaultMode: "week",
     };
   }
@@ -1938,7 +1984,7 @@ function buildNeedsDataReport(id: ReportId, bundle: ReportBundle, range: ReportR
       range,
       "Equipment",
       days,
-      days.map((day) => bundle.ruleHistory.find((item) => item.date === day)?.plannedOnSeconds ?? null),
+      days.map((day) => bundle.ruleHistory.filter((item) => item.date === day && item.result === "fired").length),
       "Planned on seconds",
       "s"
     );

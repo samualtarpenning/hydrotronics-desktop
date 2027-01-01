@@ -50,7 +50,7 @@ export type ReportGroupId =
 
 export type AvailabilityKind = "available" | "needs-data";
 
-export type RangeMode = "day" | "week" | "custom";
+export type RangeMode = "day" | "week" | "month" | "custom";
 
 export type PhaseFilter = "all" | "day" | "night";
 
@@ -166,25 +166,32 @@ export interface SetpointBand {
 }
 
 export interface DoseRecord {
+  id: string;
   startedUtc: string;
   substance: string;
   requestedMl: number | null;
   deliveredMl: number | null;
   status: string;
+  note: string | null;
 }
 
 export interface HarvestEntry {
+  id: string;
   date: string;
   weightG: number | null;
   berryCount: number | null;
   cullG: number | null;
   brix: number | null;
+  grade: string | null;
+  note: string | null;
 }
 
 export interface StageChange {
+  id: string;
   stage: string;
   startedUtc: string;
   endedUtc: string | null;
+  note: string | null;
 }
 
 export interface RssiSample {
@@ -195,9 +202,16 @@ export interface RssiSample {
 }
 
 export interface RuleHistorySnapshot {
+  id: string;
+  ts: string;
+  ruleId: string;
+  ruleName: string;
+  action: string;
+  result: string;
+  reason: string | null;
   date: string;
   deviceKind: string;
-  plannedOnSeconds: number;
+  plannedOnSeconds: number | null;
 }
 
 export interface WattageMap {
@@ -209,11 +223,18 @@ export interface WattageMap {
 }
 
 export interface CommandRecord {
+  id: string;
   actuatorKind: string;
   issuedAtUtc: string;
   succeeded: boolean;
   source: string | null;
   error: string | null;
+  state: string | null;
+}
+
+export interface LightSchedule {
+  startMinutes: number;
+  durationHours: number;
 }
 
 export interface ReportBundle {
@@ -237,6 +258,10 @@ export interface ReportBundle {
   commands: CommandRecord[];
   wattage: WattageMap | null;
   dosingDelivered: boolean;
+  reportSources: string[];
+  lightSchedule: LightSchedule | null;
+  phaseNote: string | null;
+  recordingNotes: string[];
 }
 
 export interface ReportRange {

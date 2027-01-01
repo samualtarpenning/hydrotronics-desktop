@@ -43,10 +43,30 @@ export function lightsOnAt(runs: ActuatorRun[], isoUtc: string): boolean | null 
   });
   if (lights.length === 0) return null;
   const t = new Date(isoUtc).getTime();
+  const spanFrom = Math.min(...lights.map((run) => new Date(run.onFromUtc).getTime()));
+  const spanTo = Math.max(...lights.map((run) => new Date(run.toUtc).getTime()));
+  if (t < spanFrom || t >= spanTo) return null;
   return lights.some((run) => t >= new Date(run.onFromUtc).getTime() && t < new Date(run.toUtc).getTime());
 }
 
-export function phaseOf(isoUtc: string, runs: ActuatorRun[], timeZone: string): "day" | "night" {
+export function scheduleLightsOn(isoUtc: string, timeZone: string, schedule: { startMinutes: number; durationHours: number }): boolean {
+  const parts = zonedParts(isoUtc, timeZone);
+  const minute = parts.hour * 60 + parts.minute;
+  const start = schedule.startMinutes;
+  const duration = Math.max(0, Math.min(24, schedule.durationHours)) * 60;
+  if (duration >= 24 * 60) return true;
+  const end = start + duration;
+  if (end <= 24 * 60) return minute >= start && minute < end;
+  return minute >= start || minute < end - 24 * 60;
+}
+
+export function phaseOf(
+  isoUtc: string,
+  runs: ActuatorRun[],
+  timeZone: string,
+  schedule?: { startMinutes: number; durationHours: number } | null
+): "day" | "night" {
+  if (schedule) return scheduleLightsOn(isoUtc, timeZone, schedule) ? "day" : "night";
   const lights = lightsOnAt(runs, isoUtc);
   if (lights === true) return "day";
   if (lights === false) return "night";
@@ -78,13 +98,34 @@ export function bandFor(
   phase: "day" | "night" | "always"
 ): { low: number | null; high: number | null } {
   const aliases: Record<string, string[]> = {
-    temperature: ["temperature", "airTempC", "airtemp"],
-    humidity: ["humidity", "humidityPct"],
-    vpd: ["vpd", "vpdKpa"],
+    temperature: ["temperature", "airTempC", "airtemp", "air_temp_day_c", "air_temp_night_c"],
+    humidity: ["humidity", "humidityPct", "rh_day_pct", "rh_night_pct"],
+    vpd: ["vpd", "vpdKpa", "vpd_day_kpa", "vpd_night_kpa"],
     ph: ["ph"],
   };
   const keys = aliases[metric] ?? [metric];
+  const phaseKeys =
+    metric === "temperature"
+      ? phase === "night"
+        ? ["air_temp_night_c"]
+        : phase === "day"
+          ? ["air_temp_day_c"]
+          : keys
+      : metric === "humidity"
+        ? phase === "night"
+          ? ["rh_night_pct"]
+          : phase === "day"
+            ? ["rh_day_pct"]
+            : keys
+        : metric === "vpd"
+          ? phase === "night"
+            ? ["vpd_night_kpa"]
+            : phase === "day"
+              ? ["vpd_day_kpa"]
+              : keys
+          : keys;
   const match =
+    setpoints.find((row) => phaseKeys.includes(row.metric) && (row.applies === phase || row.applies === "always")) ??
     setpoints.find((row) => keys.includes(row.metric) && row.applies === phase) ??
     setpoints.find((row) => keys.includes(row.metric) && row.applies === "always") ??
     setpoints.find((row) => keys.includes(row.metric));
@@ -92,7 +133,7 @@ export function bandFor(
 }
 
 export function defaultBand(metric: string, phase: "day" | "night"): { low: number; high: number } {
-  if (metric === "temperature") return phase === "day" ? { low: 20, high: 24 } : { low: 10, high: 12 };
+  if (metric === "temperature") return phase === "day" ? { low: 20, high: 24 } : { low: 20, high: 24 };
   if (metric === "humidity") return phase === "day" ? { low: 50, high: 70 } : { low: 70, high: 88 };
   if (metric === "vpd") return phase === "day" ? { low: 0.8, high: 1.2 } : { low: 0.15, high: 0.5 };
   if (metric === "ph") return { low: 5.5, high: 6.2 };
