@@ -1,4 +1,5 @@
 import {
+  clampRangeToEarliest,
   earliestTimestamp,
   fetchActuatorCommands,
   fetchDosingRecords,
@@ -10,12 +11,13 @@ import {
   loadCapabilities,
   recordingSinceNote,
   sourceAvailable,
+  sourceEarliest,
 } from "../api/reportSources";
+import { zonedDateKey } from "./time";
 import { HydrotronicsApiClient } from "../services/apiClient";
 import { normalizeActuatorRuns, normalizeActuators } from "../utils/apiNormalize";
 import { normalizeTimerRules } from "../utils/timerWrite";
 import {
-  HistorySample,
   HistorySeries,
   MetricInventoryItem,
   ReportAlert,
@@ -341,16 +343,6 @@ export async function loadLiveBundle(
     "co2",
   ];
 
-  const qs = (metric: string, useBucket: string) => {
-    const params = new URLSearchParams({
-      metric,
-      from: fromUtc,
-      to: toUtc,
-      bucket: useBucket,
-    });
-    return `/api/history?${params.toString()}`;
-  };
-
   const capabilities = await loadCapabilities(api);
 
   const [
@@ -379,9 +371,22 @@ export async function loadLiveBundle(
     getJsonOptional(api, "/api/v2/timers/rules"),
   ]);
 
+  const mq135Ready = sourceAvailable(capabilities, "mq135History");
+  const mq135Earliest = sourceEarliest(capabilities, "mq135History");
+  const airRange = clampRangeToEarliest(fromUtc, toUtc, mq135Earliest);
+  const airSpanDays = (Date.parse(toUtc) - Date.parse(fromUtc)) / 86_400_000;
+  const airLongBucket = airSpanDays > 60 ? "day" : "hour";
+
   const historyEntries = await Promise.all(
     historyMetrics.map(async (metric) => {
-      const payload = await getJsonOptional(api, qs(metric, metric === "airQuality" && recent ? "raw" : bucket));
+      if (metric === "airQuality" && !recent && !mq135Ready) {
+        return [metric, undefined, null] as const;
+      }
+      const useBucket = metric === "airQuality" ? (recent ? "raw" : airLongBucket) : bucket;
+      const rangeFrom = metric === "airQuality" ? airRange.fromUtc : fromUtc;
+      const rangeTo = metric === "airQuality" ? airRange.toUtc : toUtc;
+      const params = new URLSearchParams({ metric, from: rangeFrom, to: rangeTo, bucket: useBucket });
+      const payload = await getJsonOptional(api, `/api/history?${params.toString()}`);
       return [metric, payload ? normalizeHistory(metric, payload) : undefined, payload] as const;
     })
   );
@@ -390,9 +395,15 @@ export async function loadLiveBundle(
   for (const [metric, series] of historyEntries) {
     if (series) history[metric] = series;
   }
-  const airPayload = historyEntries.find(([metric]) => metric === "airQuality")?.[2];
-  const mq135 = mq135Series(airPayload);
-  if (sourceAvailable(capabilities, "mq135History") && mq135) history.airQualityAdvisory = mq135;
+  if (mq135Ready && recent) {
+    const hourly = await getJsonOptional(
+      api,
+      `/api/history?${new URLSearchParams({ metric: "airQuality", from: airRange.fromUtc, to: airRange.toUtc, bucket: "hour" }).toString()}`
+    );
+    if (hourly) history.airQualityHourly = normalizeHistory("airQuality", hourly);
+  } else if (mq135Ready && history.airQuality) {
+    history.airQualityHourly = history.airQuality;
+  }
 
   const actuators = normalizeActuators(actuatorsPayload).map((item) => ({
     id: item.id,
@@ -431,22 +442,35 @@ export async function loadLiveBundle(
       ? "Day and night follow recorded light times."
       : "Day and night use 6:00 AM to 10:00 PM because no light schedule was available.";
 
+  const commandRange = clampRangeToEarliest(fromUtc, toUtc, sourceEarliest(capabilities, "actuatorCommands"));
+  const ruleRange = clampRangeToEarliest(fromUtc, toUtc, sourceEarliest(capabilities, "ruleHistory"));
+  const rssiRange = clampRangeToEarliest(fromUtc, toUtc, sourceEarliest(capabilities, "rssiHistory"));
+  const stageRange = clampRangeToEarliest(fromUtc, toUtc, sourceEarliest(capabilities, "stages"));
+  const doseRange = clampRangeToEarliest(fromUtc, toUtc, sourceEarliest(capabilities, "dosing"));
+  const harvestRange = clampRangeToEarliest(fromUtc, toUtc, sourceEarliest(capabilities, "harvests"));
+
   const [commands, ruleHistory, rssiHistory, stageHistory, doses, harvests, wattageRemote] = await Promise.all([
-    sourceAvailable(capabilities, "actuatorCommands") ? fetchActuatorCommands(api, fromUtc, toUtc) : Promise.resolve([]),
-    sourceAvailable(capabilities, "ruleHistory") ? fetchRuleHistory(api, fromUtc, toUtc) : Promise.resolve([]),
-    sourceAvailable(capabilities, "rssiHistory") ? fetchRssiHistory(api, fromUtc, toUtc) : Promise.resolve([]),
-    sourceAvailable(capabilities, "stages") ? fetchStageHistory(api) : Promise.resolve([]),
-    sourceAvailable(capabilities, "dosing") ? fetchDosingRecords(api, fromUtc, toUtc) : Promise.resolve([]),
-    sourceAvailable(capabilities, "harvests") ? fetchHarvests(api, fromUtc, toUtc) : Promise.resolve([]),
+    sourceAvailable(capabilities, "actuatorCommands") ? fetchActuatorCommands(api, commandRange.fromUtc, commandRange.toUtc) : Promise.resolve([]),
+    sourceAvailable(capabilities, "ruleHistory") ? fetchRuleHistory(api, ruleRange.fromUtc, ruleRange.toUtc) : Promise.resolve([]),
+    sourceAvailable(capabilities, "rssiHistory") ? fetchRssiHistory(api, rssiRange.fromUtc, rssiRange.toUtc) : Promise.resolve([]),
+    sourceAvailable(capabilities, "stages") ? fetchStageHistory(api, stageRange.fromUtc, stageRange.toUtc) : Promise.resolve([]),
+    sourceAvailable(capabilities, "dosing") ? fetchDosingRecords(api, doseRange.fromUtc, doseRange.toUtc) : Promise.resolve([]),
+    sourceAvailable(capabilities, "harvests") ? fetchHarvests(api, harvestRange.fromUtc, harvestRange.toUtc) : Promise.resolve([]),
     sourceAvailable(capabilities, "relayWattage") ? fetchRelayWattage(api) : Promise.resolve(null),
   ]);
 
+  const noteFor = (id: Parameters<typeof sourceEarliest>[1], fallback: string | null) => {
+    const earliest = sourceEarliest(capabilities, id) ?? fallback;
+    return recordingSinceNote(fromUtc, earliest, formatNoteDate(earliest, timezone));
+  };
   const recordingNotes = [
-    recordingSinceNote(fromUtc, earliestTimestamp(commands.map((item) => item.ts)), formatNoteDate(earliestTimestamp(commands.map((item) => item.ts)), timezone)),
-    recordingSinceNote(fromUtc, earliestTimestamp(ruleHistory.map((item) => item.ts)), formatNoteDate(earliestTimestamp(ruleHistory.map((item) => item.ts)), timezone)),
-    recordingSinceNote(fromUtc, earliestTimestamp(rssiHistory.map((item) => item.ts)), formatNoteDate(earliestTimestamp(rssiHistory.map((item) => item.ts)), timezone)),
-    recordingSinceNote(fromUtc, earliestTimestamp(doses.map((item) => item.ts)), formatNoteDate(earliestTimestamp(doses.map((item) => item.ts)), timezone)),
-    recordingSinceNote(fromUtc, earliestTimestamp(harvests.map((item) => item.date + "T00:00:00.000Z")), formatNoteDate(earliestTimestamp(harvests.map((item) => item.date)), timezone)),
+    noteFor("actuatorCommands", earliestTimestamp(commands.map((item) => item.ts))),
+    noteFor("ruleHistory", earliestTimestamp(ruleHistory.map((item) => item.ts))),
+    noteFor("rssiHistory", earliestTimestamp(rssiHistory.map((item) => item.ts))),
+    noteFor("dosing", earliestTimestamp(doses.map((item) => item.ts))),
+    noteFor("harvests", earliestTimestamp(harvests.map((item) => `${item.date}T00:00:00.000Z`))),
+    noteFor("mq135History", earliestTimestamp((history.airQualityHourly ?? history.airQuality)?.points.map((point) => point.timestampUtc) ?? [])),
+    noteFor("stages", earliestTimestamp(stageHistory.map((item) => item.startedAt))),
   ].filter((note): note is string => Boolean(note));
 
   const wattage = wattageRemote
@@ -508,7 +532,7 @@ export async function loadLiveBundle(
       action: row.action,
       result: row.result,
       reason: row.reason ?? null,
-      date: row.ts.slice(0, 10),
+      date: zonedDateKey(row.ts, timezone),
       deviceKind: row.ruleName,
       plannedOnSeconds: null,
     })),
@@ -516,9 +540,9 @@ export async function loadLiveBundle(
       id: row.id,
       actuatorKind: row.actuator,
       issuedAtUtc: row.ts,
-      succeeded: true,
+      succeeded: row.success !== false,
       source: row.source,
-      error: null,
+      error: row.error ?? null,
       state: row.state,
     })),
     wattage,
@@ -542,28 +566,6 @@ function clampClientRange(fromUtc: string, toUtc: string, nowUtc: string): { fro
 function formatNoteDate(iso: string | null, timeZone: string): string {
   if (!iso) return "";
   return new Date(iso).toLocaleDateString("en-US", { timeZone, month: "short", day: "numeric", year: "numeric" });
-}
-
-function mq135Series(payload: unknown): HistorySeries | null {
-  const record = asRecord(payload);
-  const list = Array.isArray(payload) ? payload : Array.isArray(record?.points) ? (record?.points as unknown[]) : [];
-  const points: HistorySample[] = [];
-  for (const item of list) {
-    const row = asRecord(item);
-    if (!row) continue;
-    const timestampUtc = iso(row.timestampUtc) ?? iso(row.time) ?? iso(row.Time) ?? iso(row.ts);
-    const value =
-      asNumber(row.mq135) ??
-      asNumber(row.mq135Counts) ??
-      asNumber(row.airQuality) ??
-      asNumber(row.smoothed) ??
-      asNumber(row.advisory) ??
-      asNumber(row.airQualityAdvisory);
-    if (!timestampUtc || value === null) continue;
-    points.push({ timestampUtc, value, min: value, max: value, average: value, sampleCount: asNumber(row.sampleCount) });
-  }
-  if (points.length === 0) return null;
-  return { metric: "airQualityAdvisory", bucket: "hour", sensorInstalled: true, points, timeInTargetHours: null, totalHours: null };
 }
 
 function lightScheduleFromRules(payload: unknown): { startMinutes: number; durationHours: number } | null {

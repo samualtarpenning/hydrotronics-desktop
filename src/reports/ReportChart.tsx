@@ -17,6 +17,18 @@ function sizeCanvas(canvas: HTMLCanvasElement, cssWidth: number, cssHeight: numb
   return ctx;
 }
 
+function heatColor(value: number, heat: NonNullable<ReportChartModel["heat"]>): string {
+  if (heat.scale === "range") {
+    const pct = Math.max(0, Math.min(100, value));
+    if (pct >= 90) return "#30D158";
+    if (pct >= 75) return "#FFD60A";
+    if (pct >= 50) return "#FF9F0A";
+    return "#FF453A";
+  }
+  const t = (value - heat.min) / (heat.max - heat.min || 1);
+  return `rgba(255, 159, 10, ${0.15 + t * 0.75})`;
+}
+
 function drawHeatmap(canvas: HTMLCanvasElement, chart: ReportChartModel): void {
   const heat = chart.heat;
   if (!heat) return;
@@ -44,8 +56,7 @@ function drawHeatmap(canvas: HTMLCanvasElement, chart: ReportChartModel): void {
       const cell = heat.cells.find((item) => item.row === rowIndex && item.col === colIndex);
       const value = cell?.value;
       const blank = value === null || value === undefined;
-      const t = blank ? 0 : (value - heat.min) / (heat.max - heat.min || 1);
-      ctx.fillStyle = blank ? "#0B1016" : `rgba(255, 159, 10, ${0.15 + t * 0.75})`;
+      ctx.fillStyle = blank ? "#0B1016" : heatColor(value, heat);
       ctx.fillRect(left + colIndex * cellW + 1, top + rowIndex * cellH + 1, Math.max(1, cellW - 2), Math.max(1, cellH - 2));
       if (blank) {
         ctx.strokeStyle = "#243040";

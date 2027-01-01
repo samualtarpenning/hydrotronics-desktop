@@ -1196,3 +1196,53 @@ function live7dAlerts(): AlertDto[] {
 }
 
 export const DEMO_LIVE7D_ALERTS: AlertDto[] = live7dAlerts();
+
+export function demoTrendHistory(
+  now: Date,
+  hours: number,
+  resolution: "raw" | "hourly" | "daily"
+): Record<string, HistoryPointDto[]> {
+  const step = resolution === "raw" ? 5 * 60_000 : resolution === "daily" ? 24 * 3_600_000 : 3_600_000;
+  const count = Math.max(2, Math.ceil((hours * 3_600_000) / step) + 1);
+  const build = (valueAt: (i: number) => number | null): HistoryPointDto[] =>
+    Array.from({ length: count }, (_, i) => ({
+      timestampUtc: new Date(now.getTime() - (count - 1 - i) * step).toISOString(),
+      average: valueAt(i),
+    }));
+  return {
+    airTempC: build((i) => 22.2 + Math.sin(i / 5) * 1.3),
+    humidityPct: build((i) => 58 + Math.cos(i / 6) * 8),
+    vpdKpa: build((i) => 1.05 + Math.sin(i / 7) * 0.18),
+    ph: build((i) => (i % 17 === 0 ? null : 5.8 + Math.sin(i / 8) * 0.04)),
+  };
+}
+
+export function demoTrendRuns(now: Date, hours: number): Record<string, ActuatorRunDto[]> {
+  const from = now.getTime() - hours * 3_600_000;
+  const runs: Record<string, ActuatorRunDto[]> = {
+    "act-lights": [],
+    "act-pump": [],
+    "act-fan": [],
+    "act-exhaust": [],
+  };
+  const push = (id: string, kind: string, start: number, end: number) => {
+    runs[id].push({
+      actuatorId: id,
+      actuatorKind: kind,
+      onFromUtc: new Date(start).toISOString(),
+      toUtc: new Date(Math.min(end, now.getTime())).toISOString(),
+    });
+  };
+  for (let day = 0; day <= Math.ceil(hours / 24) + 1; day++) {
+    const dayStart = from - 12 * 3_600_000 + day * 24 * 3_600_000;
+    push("act-lights", "lights", dayStart, dayStart + 10 * 3_600_000);
+    push("act-fan", "fan", dayStart, dayStart + 10 * 3_600_000);
+  }
+  for (let t = from - 6 * 3_600_000; t < now.getTime(); t += 3 * 3_600_000) {
+    push("act-pump", "pump", t, t + 4 * 60_000);
+  }
+  for (let t = from - 4 * 3_600_000; t < now.getTime(); t += 6 * 3_600_000) {
+    push("act-exhaust", "exhaust", t, t + 40 * 60_000);
+  }
+  return runs;
+}

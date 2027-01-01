@@ -74,18 +74,25 @@ export function relayIsOnAt(timeline: RelayTimeline, t: number): boolean | null 
   return timeline.on.some((span) => t >= span.from && t <= span.to);
 }
 
-export function lightsOffBands(timeline: RelayTimeline, fromMs: number, toMs: number): RelayInterval[] {
+export function lightsOffBands(
+  timeline: RelayTimeline,
+  fromMs: number,
+  toMs: number,
+  shadeUntil = toMs
+): RelayInterval[] {
+  const endLimit = Math.min(toMs, shadeUntil);
   const blocked = mergeIntervals([...timeline.on, ...timeline.unknown]);
   const bands: RelayInterval[] = [];
   let cursor = fromMs;
   for (const span of blocked) {
     const start = Math.max(fromMs, span.from);
-    const end = Math.min(toMs, span.to);
-    if (start > cursor) bands.push({ from: cursor, to: start });
+    const end = Math.min(endLimit, span.to);
+    if (start > cursor && start <= endLimit) bands.push({ from: cursor, to: Math.min(start, endLimit) });
     cursor = Math.max(cursor, end);
+    if (cursor >= endLimit) break;
   }
-  if (cursor < toMs) bands.push({ from: cursor, to: toMs });
-  return bands;
+  if (cursor < endLimit) bands.push({ from: cursor, to: endLimit });
+  return bands.filter((band) => band.to > band.from);
 }
 
 /** History request start: the visible range plus a lookback so the pre-range state can be recovered. */

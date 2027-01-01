@@ -7,6 +7,7 @@ import {
   cycleCount,
   dewPointC,
   expectedHourCount,
+  hourlyCoveragePct,
   maxOf,
   mean,
   median,
@@ -31,6 +32,7 @@ import {
   sanitizeUserText,
   tempFNumber,
 } from "./display";
+import { commandSourceLabel, ruleResultLabel } from "../api/reportSources";
 import { metricInstalled, seriesHasPoints } from "./reportsClient";
 import {
   enumerateDays,
@@ -90,13 +92,16 @@ function needsDataFilled(id: ReportId, bundle: ReportBundle): boolean {
     case "R08":
       return metricInstalled(bundle, "ppfd") || metricInstalled(bundle, "dli") || seriesHasPoints(bundle, "ppfd") || seriesHasPoints(bundle, "dli");
     case "R10":
-      return bundle.reportSources.includes("mq135History") && seriesHasPoints(bundle, "airQualityAdvisory");
+      return (
+        bundle.reportSources.includes("mq135History") &&
+        (seriesHasPoints(bundle, "airQualityHourly") || seriesHasPoints(bundle, "airQuality"))
+      );
     case "R15":
       return bundle.reportSources.includes("ruleHistory");
     case "R17":
       return bundle.reportSources.includes("relayWattage") || bundle.wattage !== null;
     case "R22":
-      return bundle.reportSources.includes("rssiHistory") && bundle.rssiHistory.length > 0;
+      return bundle.reportSources.includes("rssiHistory");
     case "R24":
       return bundle.reportSources.includes("stages");
     case "R25":
@@ -488,8 +493,12 @@ function buildR03(bundle: ReportBundle, range: ReportRange): ReportViewModel {
       title: "Time in range by parameter and day",
       labels: days,
       series: [],
-      legend: [{ label: "Percent in range", color: "#30D158", kind: "band" }],
-      heat: { rows: params.map((param) => param.label), cols: days.map((day) => day.slice(5)), cells, min: 0, max: 100 },
+      legend: [
+        { label: "100% in range", color: "#30D158", kind: "band" },
+        { label: "Low", color: "#FF453A", kind: "band" },
+        { label: "No samples", color: "#243040", kind: "band" },
+      ],
+      heat: { rows: params.map((param) => param.label), cols: days.map((day) => day.slice(5)), cells, min: 0, max: 100, scale: "range" },
     },
     table: {
       title: "Scorecard",
@@ -538,8 +547,7 @@ function buildR04(bundle: ReportBundle, range: ReportRange): ReportViewModel {
     })
   );
   const vals = cells.map((item) => item.value).filter((value): value is number => value !== null);
-  const coveredHours = cells.filter((item) => item.value !== null).length;
-  const expectedHours = Math.max(1, Math.round(hoursBetween(range.fromUtc, range.toUtc)));
+  const coverage = hourlyCoveragePct(points, range.fromUtc, range.toUtc, bundle.nowUtc);
   if (vals.length === 0) {
     return {
       id: "R04",
@@ -572,7 +580,7 @@ function buildR04(bundle: ReportBundle, range: ReportRange): ReportViewModel {
       kpi("Min", vals.length ? `${Math.min(...vals).toFixed(1)} °F` : "—", "Hourly means"),
       kpi("Max", vals.length ? `${Math.max(...vals).toFixed(1)} °F` : "—", "Hourly means"),
       kpi("Days", String(days.length), range.label),
-      kpi("Coverage", formatPct((coveredHours / expectedHours) * 100), "Temperature hours"),
+      kpi("Coverage", formatPct(coverage), "Temperature hours"),
     ],
     chart: {
       kind: "heatmap",
@@ -940,7 +948,7 @@ function buildR13(bundle: ReportBundle, range: ReportRange): ReportViewModel {
     const bounds = dayBounds(day, bundle.timezone, range);
     const runs = pumpRuns(bundle, { ...range, fromUtc: bounds.from, toUtc: bounds.to });
     const minutes = runs.reduce((sum, run) => sum + hoursBetween(run.onFromUtc, run.toUtc) * 60, 0);
-    const planned = bundle.ruleHistory.filter((item) => item.date === day && item.result === "fired").length;
+    const planned = bundle.ruleHistory.filter((item) => item.date === day && item.result === "fired" && /pump/i.test(item.ruleName)).length;
     return { day, completed: runs.length, minutes, planned: bundle.ruleHistory.length ? planned : null };
   });
   return {
@@ -971,7 +979,7 @@ function buildR13(bundle: ReportBundle, range: ReportRange): ReportViewModel {
         cell(String(row.completed)),
         cell(row.minutes.toFixed(0)),
       ]),
-      footnote: "Planned counts stay blank until the backend stores timer-rule history.",
+      footnote: "Rule history records a decision change, not every control tick. Planned counts fired pump-rule changes.",
     },
     csvHeaders: ["day", "planned", "completed", "pumpMin"],
     csvRows: rows.map((row) => [row.day, row.planned === null ? "" : String(row.planned), String(row.completed), row.minutes.toFixed(1)]),
@@ -1070,7 +1078,8 @@ function buildR16(bundle: ReportBundle, range: ReportRange, filters: ReportFilte
     });
     const issued = commands.length || cycleCount(bundle.runs, range.fromUtc, range.toUtc, relay.kind);
     const failed = commands.filter((item) => !item.succeeded).length || failedAlerts.length;
-    return { relay: relay.label, issued, succeeded: Math.max(0, issued - failed), failed };
+    const sources = [...new Set(commands.map((item) => commandSourceLabel(item.source)))];
+    return { relay: relay.label, issued, succeeded: Math.max(0, issued - failed), failed, sources };
   });
   return {
     id: "R16",
@@ -1096,12 +1105,18 @@ function buildR16(bundle: ReportBundle, range: ReportRange, filters: ReportFilte
     ),
     table: {
       title: "Commands and mismatches",
-      columns: ["Relay", "Issued", "Succeeded", "Failed"],
-      rows: rows.map((row) => [cell(row.relay), cell(String(row.issued)), cell(String(row.succeeded)), cell(String(row.failed), row.failed ? "bad" : "good")]),
+      columns: ["Relay", "Issued", "Succeeded", "Failed", "Source"],
+      rows: rows.map((row) => [
+        cell(row.relay),
+        cell(String(row.issued)),
+        cell(String(row.succeeded)),
+        cell(String(row.failed), row.failed ? "bad" : "good"),
+        cell(row.sources.length ? row.sources.join(", ") : "—", row.sources.length ? undefined : "mut"),
+      ]),
       footnote: mismatches.length ? `${mismatches.length} mismatch or command-failure alerts in range.` : "No mismatch alerts in this range.",
     },
-    csvHeaders: ["relay", "issued", "succeeded", "failed"],
-    csvRows: rows.map((row) => [row.relay, String(row.issued), String(row.succeeded), String(row.failed)]),
+    csvHeaders: ["relay", "issued", "succeeded", "failed", "source"],
+    csvRows: rows.map((row) => [row.relay, String(row.issued), String(row.succeeded), String(row.failed), row.sources.join(", ")]),
     defaultMode: "week",
   };
 }
@@ -1769,24 +1784,71 @@ function buildNeedsDataReport(id: ReportId, bundle: ReportBundle, range: ReportR
     return filledReport(id, bundle, range, "Light", days, values, "DLI", "mol");
   }
   if (id === "R10") {
+    const series = bundle.history.airQualityHourly?.points.length ? bundle.history.airQualityHourly : bundle.history.airQuality;
     const days = enumerateDays(range.fromUtc, range.toUtc, bundle.timezone);
     const values = days.map((day) =>
-      mean(valuesOf(seriesPoints(bundle.history.airQuality).filter((point) => zonedDateKey(point.timestampUtc, bundle.timezone) === day)))
+      mean(valuesOf(seriesPoints(series).filter((point) => zonedDateKey(point.timestampUtc, bundle.timezone) === day)))
     );
-    return filledReport(id, bundle, range, "Air quality", days, values, "Daily mean counts", "counts");
+    const view = filledReport(id, bundle, range, "Air quality", days, values, "Daily mean counts", "counts");
+    return { ...view, limitation: bundle.recordingNotes.find((note) => note.startsWith("Recording since")) ?? null };
   }
   if (id === "R22") {
+    const devices = bundle.devices.length
+      ? bundle.devices
+      : [...new Map(bundle.rssiHistory.map((row) => [row.nodeId, { id: row.nodeId, name: row.name }])).values()].map((row) => ({
+          id: row.id,
+          nodeId: row.id,
+          name: row.name,
+          role: "sensor",
+          online: true,
+          lastSeenUtc: null,
+          wifiSignalDbm: null,
+        }));
+    const rows = devices.map((device) => {
+      const samples = bundle.rssiHistory.filter((row) => row.nodeId === device.id || row.nodeId === device.nodeId);
+      const latest = samples.at(-1);
+      return {
+        name: displayDeviceName(device.name),
+        samples: samples.length,
+        latest: latest ? `${latest.dbm.toFixed(0)} dBm` : "No signal history",
+        when: latest ? formatZonedDateTime(latest.timestampUtc, bundle.timezone) : "—",
+      };
+    });
+    const plotted = bundle.rssiHistory;
     return {
-      ...filledReport(
-        id,
-        bundle,
-        range,
-        "Devices",
-        bundle.rssiHistory.map((row) => formatZonedDateTime(row.timestampUtc, bundle.timezone)),
-        bundle.rssiHistory.map((row) => row.dbm),
-        "RSSI",
-        "dBm"
-      ),
+      id,
+      title: entry.title,
+      groupLabel: "Devices",
+      availability: "available",
+      limitation: bundle.recordingNotes.find((note) => note.startsWith("Recording since")) ?? null,
+      empty: null,
+      kpis: [
+        kpi("Boards", String(devices.length), "Signal is stored per board"),
+        kpi("With history", String(rows.filter((row) => row.samples > 0).length), "Boards with samples"),
+        kpi("No signal history", String(rows.filter((row) => row.samples === 0).length), "Board sent no RSSI"),
+        kpi("Samples", String(plotted.length), range.label),
+      ],
+      chart: plotted.length
+        ? lineChart(
+            "RSSI",
+            plotted.map((row) => formatZonedDateTime(row.timestampUtc, bundle.timezone)),
+            [{ id: "rssi", label: "RSSI", color: "#5AC8FA", axis: "left", values: plotted.map((row) => row.dbm) }],
+            { min: -90, max: -30, ticks: [-90, -75, -60, -45, -30], unit: "dBm" }
+          )
+        : emptyChart(entry.title),
+      table: {
+        title: "Signal by board",
+        columns: ["Board", "Samples", "Latest", "When"],
+        rows: rows.map((row) => [
+          cell(row.name),
+          cell(String(row.samples)),
+          cell(row.latest, row.samples === 0 ? "mut" : undefined),
+          cell(row.when, row.samples === 0 ? "mut" : undefined),
+        ]),
+      },
+      csvHeaders: ["board", "samples", "latest", "when"],
+      csvRows: rows.map((row) => [row.name, String(row.samples), row.latest, row.when]),
+      defaultMode: "week",
     };
   }
   if (id === "R25") {
@@ -1862,9 +1924,9 @@ function buildNeedsDataReport(id: ReportId, bundle: ReportBundle, range: ReportR
       empty: null,
       kpis: [
         kpi("Doses", String(bundle.doses.length), "Recorded"),
-        kpi("Completed", String(bundle.doses.filter((dose) => dose.status === "completed").length), "Status"),
-        kpi("Aborted", String(bundle.doses.filter((dose) => dose.status === "aborted").length), "Status"),
-        kpi("Delivered mL", String(bundle.doses.reduce((sum, dose) => sum + (dose.deliveredMl ?? 0), 0)), "Total"),
+        kpi("Manual", String(bundle.doses.filter((dose) => dose.status !== "auto").length), "Logged by hand"),
+        kpi("Total mL", String(bundle.doses.reduce((sum, dose) => sum + (dose.deliveredMl ?? 0), 0)), "Recorded amount"),
+        kpi("Days", String(new Set(bundle.doses.map((dose) => formatZonedDate(dose.startedUtc, bundle.timezone))).size), range.label),
       ],
       chart: barChart(
         "Requested vs delivered",
@@ -1877,17 +1939,16 @@ function buildNeedsDataReport(id: ReportId, bundle: ReportBundle, range: ReportR
       ),
       table: {
         title: "Dosing log",
-        columns: ["Started", "Substance", "Requested mL", "Delivered mL", "Status"],
+        columns: ["Started", "Substance", "Amount mL", "Source"],
         rows: bundle.doses.map((dose) => [
           cell(formatZonedDateTime(dose.startedUtc, bundle.timezone)),
           cell(dose.substance),
-          cell(dose.requestedMl === null ? "—" : dose.requestedMl.toFixed(1)),
           cell(dose.deliveredMl === null ? "—" : dose.deliveredMl.toFixed(1)),
-          cell(dose.status),
+          cell(dose.status === "auto" ? "Auto" : "Manual"),
         ]),
       },
-      csvHeaders: ["startedUtc", "substance", "requestedMl", "deliveredMl", "status"],
-      csvRows: bundle.doses.map((dose) => [dose.startedUtc, dose.substance, String(dose.requestedMl ?? ""), String(dose.deliveredMl ?? ""), dose.status]),
+      csvHeaders: ["startedUtc", "substance", "amountMl", "source"],
+      csvRows: bundle.doses.map((dose) => [dose.startedUtc, dose.substance, String(dose.deliveredMl ?? ""), dose.status === "auto" ? "Auto" : "Manual"]),
       defaultMode: "week",
     };
   }
@@ -1977,17 +2038,57 @@ function buildNeedsDataReport(id: ReportId, bundle: ReportBundle, range: ReportR
     };
   }
   if (id === "R15") {
+    const changes = [...bundle.ruleHistory].sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
     const days = enumerateDays(range.fromUtc, range.toUtc, bundle.timezone);
-    return filledReport(
+    return {
       id,
-      bundle,
-      range,
-      "Equipment",
-      days,
-      days.map((day) => bundle.ruleHistory.filter((item) => item.date === day && item.result === "fired").length),
-      "Planned on seconds",
-      "s"
-    );
+      title: entry.title,
+      groupLabel: "Equipment",
+      availability: "available",
+      limitation: "Each row is a decision change, not a control tick.",
+      empty: null,
+      kpis: [
+        kpi("Decision changes", String(changes.length), "Rows in range"),
+        kpi("Fired", String(changes.filter((item) => item.result === "fired").length), "Applied"),
+        kpi("Skipped", String(changes.filter((item) => item.result === "skipped").length), "Includes the reason"),
+        kpi("Failed", String(changes.filter((item) => item.result === "failed").length), "Did not apply"),
+      ],
+      chart: barChart(
+        "Decision changes per day",
+        days.map((day) => day.slice(5)),
+        [
+          {
+            id: "fired",
+            label: "Fired",
+            color: "#30D158",
+            axis: "left",
+            values: days.map((day) => changes.filter((item) => item.date === day && item.result === "fired").length),
+          },
+          {
+            id: "skipped",
+            label: "Skipped",
+            color: "#FFD60A",
+            axis: "left",
+            values: days.map((day) => changes.filter((item) => item.date === day && item.result === "skipped").length),
+          },
+        ],
+        { min: 0, max: Math.max(4, ...days.map((day) => changes.filter((item) => item.date === day).length)), ticks: [0, 2, 4, 6, 8], unit: "" }
+      ),
+      table: {
+        title: "Rule decision changes",
+        columns: ["When", "Rule", "Action", "Result"],
+        rows: changes.map((item) => [
+          cell(formatZonedDateTime(item.ts, bundle.timezone)),
+          cell(item.ruleName),
+          cell(item.action),
+          cell(ruleResultLabel(item.result, item.reason), item.result === "fired" ? "good" : item.result === "failed" ? "bad" : "mut"),
+        ]),
+        footnote: "A skipped row shows why the rule did not run.",
+      },
+      csvHeaders: ["ts", "ruleName", "action", "result", "reason"],
+      csvRows: changes.map((item) => [item.ts, item.ruleName, item.action, item.result, item.reason ?? ""]),
+      defaultMode: "week",
+    };
   }
   if (id === "R17" && bundle.wattage) {
     const hours = RELAYS.map((relay) => runtimeHours(bundle.runs, range.fromUtc, range.toUtc, relay.kind));

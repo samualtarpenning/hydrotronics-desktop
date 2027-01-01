@@ -215,6 +215,39 @@ describe("report viewer models", () => {
     expect(view.kpis[0].value).not.toBe("—");
   });
 
+  it("caps R04 coverage at 100 when the current hour is still in progress", () => {
+    const now = "2027-01-01T00:16:00.000Z";
+    const range = {
+      mode: "week" as const,
+      fromUtc: "2026-12-25T06:00:00.000Z",
+      toUtc: now,
+      label: "Dec 25, 2026 – Dec 31, 2026 · week",
+    };
+    const points = [];
+    for (let t = Date.parse(range.fromUtc); t <= Date.parse("2027-01-01T00:00:00.000Z"); t += 3_600_000) {
+      const timestampUtc = new Date(t).toISOString();
+      points.push({ timestampUtc, value: 22.2, min: 22.2, max: 22.2, average: 22.2, sampleCount: 12 });
+      points.push({ timestampUtc, value: 22.4, min: 22.4, max: 22.4, average: 22.4, sampleCount: 4 });
+    }
+    const live = {
+      ...emptyBundle(now, "America/Chicago"),
+      history: {
+        temperature: {
+          metric: "temperature",
+          bucket: "hour",
+          sensorInstalled: true,
+          points,
+          timeInTargetHours: null,
+          totalHours: null,
+        },
+      },
+    };
+    const view = buildReportView("R04", live, range, filters);
+    const coverage = view.kpis.find((item) => item.label === "Coverage");
+    expect(coverage?.value).toBe("100 %");
+    expect(Number.parseFloat(coverage?.value ?? "")).toBeLessThanOrEqual(100);
+  });
+
   it("shows the R04 empty state only when the range has no temperature readings", () => {
     const empty = buildReportView("R04", emptyBundle("2026-12-30T22:05:00.000Z"), week, filters);
     expect(empty.empty?.heading).toMatch(/No temperature history/);
@@ -289,6 +322,94 @@ describe("report display rules", () => {
 
   it("exports CSV with escaped cells", () => {
     expect(toCsv(["a", "b"], [["1", "x,y"]])).toContain('"x,y"');
+  });
+
+  it("fills R10 from hourly air-quality history when mq135History is listed", () => {
+    const live = buildReportFixtureBundle();
+    live.reportSources = ["mq135History"];
+    live.history.airQualityHourly = {
+      metric: "airQuality",
+      bucket: "hour",
+      sensorInstalled: true,
+      timeInTargetHours: null,
+      totalHours: null,
+      points: [
+        { timestampUtc: "2026-12-30T18:00:00.000Z", value: null, min: 18, max: 26, average: 21, sampleCount: 12 },
+      ],
+    };
+    expect(liveAvailability("R10", live)).toBe("available");
+    const week = buildRange("week", "2026-12-30T22:05:00.000Z", "America/Chicago");
+    const view = buildReportView("R10", live, week, filters);
+    expect(view.availability).toBe("available");
+    expect(view.kpis[0]?.value).not.toBe("—");
+  });
+
+  it("renders rule history as decision changes and shows a skipped reason", () => {
+    const live = buildReportFixtureBundle();
+    live.reportSources = ["ruleHistory"];
+    live.ruleHistory = [
+      {
+        id: "4",
+        ts: "2026-12-30T12:00:00.000Z",
+        ruleId: "0f8c2a1e-6b44-4d2a-9c1f-2b7e0a91d123",
+        ruleName: "Photoperiod",
+        action: "on",
+        result: "fired",
+        reason: null,
+        date: "2026-12-30",
+        deviceKind: "Photoperiod",
+        plannedOnSeconds: null,
+      },
+      {
+        id: "5",
+        ts: "2026-12-30T18:00:00.000Z",
+        ruleId: "0f8c2a1e-6b44-4d2a-9c1f-2b7e0a91d123",
+        ruleName: "Photoperiod",
+        action: "on",
+        result: "skipped",
+        reason: "condition false",
+        date: "2026-12-30",
+        deviceKind: "Photoperiod",
+        plannedOnSeconds: null,
+      },
+    ];
+    const week = buildRange("week", "2026-12-30T22:05:00.000Z", "America/Chicago");
+    const view = buildReportView("R15", live, week, filters);
+    expect(view.table.rows.some((row) => row.some((item) => item.text.includes("Skipped: condition false")))).toBe(true);
+    expect(view.limitation).toMatch(/decision change/);
+  });
+
+  it("shows No signal history for a board with no RSSI rows", () => {
+    const live = buildReportFixtureBundle();
+    live.reportSources = ["rssiHistory"];
+    live.rssiHistory = [
+      { nodeId: "climate-01", name: "Garden sensors", timestampUtc: "2026-12-30T18:00:00.000Z", dbm: -58 },
+    ];
+    const week = buildRange("week", "2026-12-30T22:05:00.000Z", "America/Chicago");
+    const view = buildReportView("R22", live, week, filters);
+    expect(view.availability).toBe("available");
+    expect(view.table.rows.some((row) => row.some((item) => item.text === "No signal history"))).toBe(true);
+  });
+
+  it("shows dosing as manual only", () => {
+    const live = buildReportFixtureBundle();
+    live.reportSources = ["dosing"];
+    live.doses = [
+      {
+        id: "1",
+        startedUtc: "2026-12-30T15:00:00.000Z",
+        substance: "phDown",
+        requestedMl: 2.5,
+        deliveredMl: 2.5,
+        status: "manual",
+        note: null,
+      },
+    ];
+    const week = buildRange("week", "2026-12-30T22:05:00.000Z", "America/Chicago");
+    const view = buildReportView("R27", live, week, filters);
+    expect(view.kpis.map((item) => item.label)).toEqual(["Doses", "Manual", "Total mL", "Days"]);
+    expect(view.table.rows[0]?.some((item) => item.text === "Manual")).toBe(true);
+    expect(view.kpis.some((item) => item.label === "Completed" || item.label === "Aborted")).toBe(false);
   });
 });
 
