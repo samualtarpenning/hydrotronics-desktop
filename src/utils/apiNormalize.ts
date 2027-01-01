@@ -215,8 +215,15 @@ export function normalizeAlert(raw: unknown): AlertDto | null {
 }
 
 export function normalizeAlerts(payload: unknown): AlertDto[] {
-  if (!Array.isArray(payload)) return [];
-  return payload.map(normalizeAlert).filter((item): item is AlertDto => item != null);
+  const record = asRecord(payload);
+  const list = Array.isArray(payload)
+    ? payload
+    : Array.isArray(record?.items)
+      ? (record?.items as unknown[])
+      : Array.isArray(record?.alerts)
+        ? (record?.alerts as unknown[])
+        : [];
+  return list.map(normalizeAlert).filter((item): item is AlertDto => item != null);
 }
 
 export function backendMetricName(metric: string): string {
@@ -292,18 +299,28 @@ function normalizeDashboardMetric(raw: unknown): DashboardMetricDto | null {
   };
 }
 
-export function normalizeActuatorRuns(payload: unknown): ActuatorRunDto[] {
-  const list = Array.isArray(payload) ? payload : [];
+export function normalizeActuatorRuns(payload: unknown, openEndedToUtc?: string): ActuatorRunDto[] {
+  const record = asRecord(payload);
+  const list = Array.isArray(payload)
+    ? payload
+    : Array.isArray(record?.runs)
+      ? (record?.runs as unknown[])
+      : Array.isArray(record?.items)
+        ? (record?.items as unknown[])
+        : Array.isArray(record?.history)
+          ? (record?.history as unknown[])
+          : [];
   const runs: ActuatorRunDto[] = [];
   for (const item of list) {
-    const record = asRecord(item);
-    if (!record) continue;
-    const onFromUtc = iso(record.onFromUtc) ?? iso(record.fromUtc) ?? iso(record.onFrom);
-    const toUtc = iso(record.toUtc) ?? iso(record.offAtUtc) ?? iso(record.to);
+    const row = asRecord(item);
+    if (!row) continue;
+    const onFromUtc = iso(row.onFromUtc) ?? iso(row.fromUtc) ?? iso(row.onFrom) ?? iso(row.startUtc);
+    const toUtc =
+      iso(row.toUtc) ?? iso(row.offAtUtc) ?? iso(row.to) ?? iso(row.endUtc) ?? iso(row.endedAtUtc) ?? openEndedToUtc ?? null;
     if (!onFromUtc || !toUtc) continue;
     runs.push({
-      actuatorId: asString(record.actuatorId) ?? undefined,
-      actuatorKind: asString(record.actuatorKind),
+      actuatorId: asString(row.actuatorId) ?? undefined,
+      actuatorKind: asString(row.actuatorKind) ?? asString(row.kind),
       onFromUtc,
       toUtc,
     });
