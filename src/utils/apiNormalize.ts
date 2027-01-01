@@ -238,11 +238,14 @@ export function backendMetricName(metric: string): string {
 }
 
 export function normalizeHistoryPoints(payload: unknown): HistoryPointDto[] {
+  const record = asRecord(payload);
   const list = Array.isArray(payload)
     ? payload
-    : Array.isArray(asRecord(payload)?.points)
-      ? ((asRecord(payload)?.points as unknown[]) ?? [])
-      : [];
+    : Array.isArray(record?.points)
+      ? ((record?.points as unknown[]) ?? [])
+      : Array.isArray(record?.items)
+        ? ((record?.items as unknown[]) ?? [])
+        : [];
   const points: HistoryPointDto[] = [];
   for (const item of list) {
     const record = asRecord(item);

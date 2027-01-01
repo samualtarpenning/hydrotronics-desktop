@@ -51,6 +51,7 @@ import {
   toSystemTimeWrite,
 } from "../utils/apiNormalize";
 import { normalizeCurrentReadings } from "../utils/readingsNormalize";
+import { historyBucketParam } from "../utils/historyQuery";
 
 export type ApiRequestOutcome =
   | { ok: true; status: number }
@@ -203,7 +204,7 @@ export class HydrotronicsApiClient {
     );
   }
 
-  getHistory(
+  async getHistory(
     metric: string,
     hours = 24,
     query?: {
@@ -215,19 +216,34 @@ export class HydrotronicsApiClient {
   ): Promise<HistoryPointDto[]> {
     const to = query?.to ?? new Date();
     const from = query?.from ?? new Date(to.getTime() - hours * 3_600_000);
-    const qs = new URLSearchParams({
-      metric: backendMetricName(metric),
-      hours: String(hours),
-      from: from.toISOString(),
-      to: to.toISOString(),
-      bucket: query?.bucket ?? "hour",
-    });
-    if (query?.range) qs.set("range", query.range);
-    else if (hours === 1) qs.set("range", "1h");
-    else if (hours === 24) qs.set("range", "24h");
-    else if (hours === 168) qs.set("range", "7d");
-    else if (hours === 720) qs.set("range", "30d");
-    return this.request<unknown>("GET", `/api/history?${qs.toString()}`).then(normalizeHistoryPoints);
+    const pageSize = 200;
+    const seen = new Set<string>();
+    const points: HistoryPointDto[] = [];
+    for (let page = 1; page <= 40; page++) {
+      const qs = new URLSearchParams({
+        metric: backendMetricName(metric),
+        from: from.toISOString(),
+        to: to.toISOString(),
+        bucket: historyBucketParam(query?.bucket),
+        page: String(page),
+        pageSize: String(pageSize),
+      });
+      // range=24h|7d|30d is valid, but it makes the server ignore from/to.
+      // range=1h is rejected. The visible window is always sent as from/to.
+      const payload = await this.request<unknown>("GET", `/api/history?${qs.toString()}`);
+      const batch = normalizeHistoryPoints(payload);
+      let added = 0;
+      for (const point of batch) {
+        if (seen.has(point.timestampUtc)) continue;
+        seen.add(point.timestampUtc);
+        points.push(point);
+        added += 1;
+      }
+      // A full page may mean more rows. An unpaged server repeats the same
+      // points on page 2; `added === 0` stops that loop.
+      if (batch.length < pageSize || added === 0) break;
+    }
+    return points;
   }
 
   getActuatorHistory(actuatorId: string, from: Date, to: Date): Promise<ActuatorRunDto[]> {
@@ -275,7 +291,7 @@ export class HydrotronicsApiClient {
   }
 
   async getAlerts(activeOnly = false): Promise<AlertDto[]> {
-    const pageSize = 500;
+    const pageSize = 200;
     const seen = new Set<string>();
     const all: AlertDto[] = [];
     for (let page = 1; page <= 20; page++) {

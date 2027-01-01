@@ -1,5 +1,11 @@
 import { AlertDto, HistoryPointDto } from "../types/api";
-import { celsiusToFahrenheit, formatZonedTimestamp } from "./format";
+import {
+  celsiusToFahrenheit,
+  formatDateTimeLocalInput,
+  formatZonedTimestamp,
+  parseDateTimeLocalInput,
+  zonedClockParts,
+} from "./format";
 
 export type TrendRangeId = "1h" | "24h" | "7d" | "30d" | "custom";
 export type TrendResolution = "raw" | "hourly" | "daily";
@@ -12,11 +18,32 @@ export const TREND_RANGE_HOURS: Record<Exclude<TrendRangeId, "custom">, number> 
   "30d": 720,
 };
 
+/** Live GET /api/history accepts bucket=raw|hour|day. Unknown values fall through to hour. */
 export const RESOLUTION_BUCKET: Record<TrendResolution, string> = {
-  raw: "5min",
+  raw: "raw",
   hourly: "hour",
   daily: "day",
 };
+
+export function allowedResolutions(range: TrendRangeId, hours: number): TrendResolution[] {
+  if (range === "1h" || (range === "custom" && hours <= 1)) return ["raw"];
+  if (range === "24h" || (range === "custom" && hours <= 24)) return ["raw", "hourly"];
+  if (range === "7d" || (range === "custom" && hours <= 168)) return ["hourly", "daily"];
+  return ["hourly", "daily"];
+}
+
+export function defaultResolution(range: TrendRangeId, hours: number): TrendResolution {
+  if (range === "1h" || (range === "custom" && hours <= 1)) return "raw";
+  if (range === "30d" || (range === "custom" && hours > 168)) return "daily";
+  return "hourly";
+}
+
+export function resolutionDisabledReason(range: TrendRangeId, hours: number, resolution: TrendResolution): string | null {
+  if (allowedResolutions(range, hours).includes(resolution)) return null;
+  if (resolution === "daily") return "Daily needs a range longer than 24 h";
+  if (resolution === "hourly") return "Hourly needs a range longer than 1 h";
+  return "Raw is only available for ranges up to 24 h";
+}
 
 export interface TrendMetricMeta {
   id: TrendMetricId;
@@ -139,6 +166,69 @@ export function seriesFromHistory(points: HistoryPointDto[], temperature: boolea
   return out;
 }
 
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/** Bucket start in the server time zone. Daily buckets start at local midnight. */
+export function bucketStartMs(t: number, resolution: TrendResolution, timeZone?: string | null): number {
+  const date = new Date(t);
+  const local = formatDateTimeLocalInput(date, timeZone);
+  const clock = zonedClockParts(date, timeZone);
+  let stamp = local;
+  if (resolution === "daily") stamp = `${local.slice(0, 10)}T00:00`;
+  else if (resolution === "hourly") stamp = `${local.slice(0, 13)}:00`;
+  else stamp = `${local.slice(0, 13)}:${pad2(Math.floor(clock.minutes / 5) * 5)}`;
+  return parseDateTimeLocalInput(stamp, timeZone)?.getTime() ?? t;
+}
+
+export function nextBucketStartMs(start: number, resolution: TrendResolution, timeZone?: string | null): number {
+  if (resolution === "daily") {
+    const local = formatDateTimeLocalInput(new Date(start + 36 * 3_600_000), timeZone);
+    const nextDay = parseDateTimeLocalInput(`${local.slice(0, 10)}T00:00`, timeZone);
+    if (nextDay && nextDay.getTime() > start) return nextDay.getTime();
+    return start + 24 * 3_600_000;
+  }
+  const step = resolution === "raw" ? 5 * 60_000 : 3_600_000;
+  return start + step;
+}
+
+/**
+ * Place a bucket sample at the center of the part of its bucket that falls inside the range.
+ * A point whose timestamp sits just outside the range is kept when its bucket overlaps the range,
+ * which is how the current partial bucket stays visible.
+ */
+export function placeBucketPoint(
+  t: number,
+  resolution: TrendResolution,
+  timeZone: string | null | undefined,
+  fromMs: number,
+  toMs: number
+): number | null {
+  const start = bucketStartMs(t, resolution, timeZone);
+  const end = nextBucketStartMs(start, resolution, timeZone);
+  const visibleStart = Math.max(start, fromMs);
+  const visibleEnd = Math.min(end, toMs);
+  if (visibleEnd <= visibleStart) return null;
+  return (visibleStart + visibleEnd) / 2;
+}
+
+export function placeSeriesBuckets(
+  points: SeriesPoint[],
+  resolution: TrendResolution,
+  timeZone: string | null | undefined,
+  fromMs: number,
+  toMs: number
+): SeriesPoint[] {
+  const placed: SeriesPoint[] = [];
+  for (const point of points) {
+    const t = placeBucketPoint(point.t, resolution, timeZone, fromMs, toMs);
+    if (t == null) continue;
+    placed.push({ t, value: point.value });
+  }
+  return placed.sort((a, b) => a.t - b.t);
+}
+
 export function computeSeriesStats(
   series: SeriesPoint[],
   low: number,
@@ -211,10 +301,13 @@ export interface TrendAxisAssignment {
 const AXIS_ORDER: TrendMetricId[] = ["humidity", "airTemp", "vpd", "ph", "airQuality"];
 const AXIS_SIDES: TrendAxisSide[] = ["left", "right", "far"];
 
-/** Only selected metrics get an axis. A single selected metric uses the left axis. */
+/**
+ * Only selected metrics get an axis. One metric uses the left axis.
+ * A third metric is plotted on its own scale and labeled inline, so the two right-hand axes cannot collide.
+ */
 export function assignTrendAxes(selected: TrendMetricId[]): TrendAxisAssignment[] {
   const ordered = AXIS_ORDER.filter((id) => selected.includes(id));
-  return ordered.slice(0, 3).map((id, index) => ({
+  return ordered.slice(0, 2).map((id, index) => ({
     id,
     side: ordered.length === 1 ? "left" : AXIS_SIDES[index],
   }));

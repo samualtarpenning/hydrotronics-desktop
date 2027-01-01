@@ -168,9 +168,8 @@ export const TrendsChart: React.FC<{
       const axes = assignTrendAxes(series.map((item) => item.id));
       const leftAxis = axes.find((axis) => axis.side === "left");
       const rightAxis = axes.find((axis) => axis.side === "right");
-      const farAxis = axes.find((axis) => axis.side === "far");
       const L = 78 * ui;
-      const R = farAxis ? 128 * ui : rightAxis ? 72 * ui : 28 * ui;
+      const R = rightAxis ? 78 * ui : 28 * ui;
       const T = 16 * ui;
       const laneStep = 26 * ui;
       const laneH = 18 * ui;
@@ -201,8 +200,14 @@ export const TrendsChart: React.FC<{
       const lights = timelines.find(
         (item) => item.lane.kind === "lights" || /light/i.test(item.lane.name) || /light/i.test(item.lane.id)
       );
-      const offBands = lights ? lightsOffBands(lights.timeline, fromMs, toMs) : [];
-      ctx.fillStyle = "rgba(120,140,180,0.16)";
+      const lastLightsEvent = lights
+        ? Math.max(
+            fromMs,
+            ...lights.lane.runs.flatMap((run) => [Date.parse(run.onFromUtc), Date.parse(run.toUtc)]).filter(Number.isFinite)
+          )
+        : fromMs;
+      const offBands = lights ? lightsOffBands(lights.timeline, fromMs, toMs, lastLightsEvent) : [];
+      ctx.fillStyle = "rgba(120,140,180,0.08)";
       for (const band of offBands) {
         const x0 = xFor(band.from, fromMs, toMs, L, plotW);
         const x1 = xFor(band.to, fromMs, toMs, L, plotW);
@@ -255,8 +260,8 @@ export const TrendsChart: React.FC<{
           ctx.restore();
           return;
         }
-        const labelX = side === "right" ? L + plotW + 9 : L + plotW + 60;
-        const titleX = side === "right" ? L + plotW + (farAxis ? 50 : 48) : L + plotW + 102;
+        const labelX = L + plotW + 10;
+        const titleX = L + plotW + 52;
         ctx.textAlign = "left";
         for (const v of ticks) {
           ctx.fillText(tickLabel(id, v), labelX, yMaps[id](v) + 4);
@@ -271,7 +276,6 @@ export const TrendsChart: React.FC<{
 
       if (leftAxis) drawAxis(leftAxis.id, "left");
       if (rightAxis) drawAxis(rightAxis.id, "right");
-      if (farAxis) drawAxis(farAxis.id, "far");
 
       for (const s of series) {
         const meta = TREND_METRICS[s.id];

@@ -63,11 +63,7 @@ describe("alarm bucketing", () => {
 
   it("gives a single selected metric the left axis", () => {
     expect(assignTrendAxes(["airTemp"])).toEqual([{ id: "airTemp", side: "left" }]);
-    expect(assignTrendAxes(["humidity", "airTemp", "vpd"]).map((axis) => axis.side)).toEqual([
-      "left",
-      "right",
-      "far",
-    ]);
+    expect(assignTrendAxes(["humidity", "airTemp", "vpd"]).map((axis) => axis.side)).toEqual(["left", "right"]);
   });
 
   it("maps raw relay keys to display names", () => {

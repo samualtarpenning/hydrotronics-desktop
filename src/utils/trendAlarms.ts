@@ -47,8 +47,13 @@ export function clusterAlertsByBuckets(
   const span = Math.max(1, toMs - fromMs);
   const grouped = new Map<number, AlertDto[]>();
   for (const alert of alerts) {
-    const t = Date.parse(alert.createdAtUtc);
-    if (!Number.isFinite(t) || t < fromMs || t > toMs) continue;
+    const created = Date.parse(alert.createdAtUtc);
+    if (!Number.isFinite(created) || created > toMs) continue;
+    const cleared = alert.clearedAtUtc ? Date.parse(alert.clearedAtUtc) : toMs;
+    if (Number.isFinite(cleared) && cleared < fromMs) continue;
+    // Alarms that started before the range stay in the list, but they are not piled onto the left edge.
+    if (created < fromMs) continue;
+    const t = created;
     const bucket = Math.min(buckets - 1, Math.max(0, Math.floor(((t - fromMs) / span) * buckets)));
     const list = grouped.get(bucket);
     if (list) list.push(alert);
