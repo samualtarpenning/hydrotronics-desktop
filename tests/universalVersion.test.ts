@@ -62,10 +62,11 @@ describe("universal server version", () => {
     ).toBeNull();
   });
 
-  it("shows the universal server version as the current Updates version", () => {
-    expect(displayCurrentUpdateVersion("4.6.0", "1.0.0")).toBe("v4.6.0");
-    expect(displayCurrentUpdateVersion("4.6.0", "80617f4")).toBe("v4.6.0");
-    expect(displayCurrentUpdateVersion(null, "2.3.1")).toBe("v2.3.1");
-    expect(displayCurrentUpdateVersion(null, null)).toBe("—");
+  it("shows each component's own installed version and never the server version", () => {
+    expect(displayCurrentUpdateVersion("1.1.0")).toBe("v1.1.0");
+    expect(displayCurrentUpdateVersion("v1.2.0")).toBe("v1.2.0");
+    expect(displayCurrentUpdateVersion("4.6.5")).toBe("v4.6.5");
+    expect(displayCurrentUpdateVersion(null)).toBe("Installed version unknown");
+    expect(displayCurrentUpdateVersion("")).toBe("Installed version unknown");
   });
 });

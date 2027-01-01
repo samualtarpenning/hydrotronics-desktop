@@ -89,7 +89,6 @@ export const UpdatesScreen: React.FC = () => {
     restartDesktopApp,
     laterDesktopApp,
     installAnyway,
-    universalServerVersion,
   } = useApp();
 
   const [expanded, setExpanded] = useState<string | null>(
@@ -124,8 +123,7 @@ export const UpdatesScreen: React.FC = () => {
     [updateInventory, jobTargetIds, desktopReady]
   );
   const visibleInventoryCount = updatesCenterTargets(updateInventory?.targets).length;
-  const currentVersionLabel = (fallback?: string | null) =>
-    displayCurrentUpdateVersion(universalServerVersion, fallback);
+  const currentVersionLabel = (version?: string | null) => displayCurrentUpdateVersion(version);
   const count = availableUpdateCount(updateInventory, desktopReady);
   const serverCount = serverInstallableTargets(updateInventory).length;
 
@@ -222,7 +220,7 @@ export const UpdatesScreen: React.FC = () => {
               </span>
             </div>
             <div className="upd-ver-row">
-              <span className={`cur ${versionClass(universalServerVersion)}`}>{currentVersionLabel(item.currentVersion)}</span>
+              <span className={`cur ${versionClass(item.currentVersion)}`}>{currentVersionLabel(item.currentVersion)}</span>
               <ArrowRightIcon />
               <span className={`new ${versionClass(item.availableVersion)}`}>{formatUpdateVersion(item.availableVersion)}</span>
               {size && (
@@ -596,7 +594,7 @@ export const UpdatesScreen: React.FC = () => {
                       <TargetIcon target={item.target} size={14} />
                     </span>
                     <span className="nm">{friendlySystemName(item.target, item.displayName)}</span>
-                    <span className={`vs ${versionClass(universalServerVersion)}`}>{currentVersionLabel(item.currentVersion)}</span>
+                    <span className={`vs ${versionClass(item.currentVersion)}`}>{currentVersionLabel(item.currentVersion)}</span>
                     {isUnsupportedTarget(item) ? (
                       <span className="upd-chip muted">Remote updates coming soon</span>
                     ) : (
@@ -632,7 +630,6 @@ export const UpdatesScreen: React.FC = () => {
       {confirmTargets && (
         <UpdateConfirmSheet
           targets={confirmTargets}
-          universalServerVersion={universalServerVersion}
           waitForPumps={waitForPumps}
           lightsOn={lightsOn}
           avoidWhileLightsOn={updateSettings.skipWhileActuatorsBusy}

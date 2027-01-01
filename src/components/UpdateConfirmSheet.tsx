@@ -13,7 +13,6 @@ import { ShieldCheckIcon } from "./Icons";
 
 export const UpdateConfirmSheet: React.FC<{
   targets: UpdateTargetDto[];
-  universalServerVersion?: string | null;
   waitForPumps: boolean;
   lightsOn: boolean;
   avoidWhileLightsOn: boolean;
@@ -22,7 +21,6 @@ export const UpdateConfirmSheet: React.FC<{
   onConfirm: (force: boolean) => void;
 }> = ({
   targets,
-  universalServerVersion,
   waitForPumps,
   lightsOn,
   avoidWhileLightsOn,
@@ -63,7 +61,7 @@ export const UpdateConfirmSheet: React.FC<{
             const offline = !item.online ? " · Offline · will update when it reconnects" : "";
             return (
               <li key={item.target}>
-                {friendlySystemName(item.target)} — {displayCurrentUpdateVersion(universalServerVersion, item.currentVersion)} →{" "}
+                {friendlySystemName(item.target)} — {displayCurrentUpdateVersion(item.currentVersion)} →{" "}
                 {formatUpdateVersion(item.availableVersion)}
                 {size ? ` · ${size}` : ""}
                 {last}
