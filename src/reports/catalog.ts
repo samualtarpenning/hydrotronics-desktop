@@ -87,9 +87,9 @@ const ENTRIES: ReportCatalogEntry[] = [
     group: "air",
     groupLabel: "Air quality",
     catalogAvailability: "available",
-    libraryNote: "Last 48 h only until advisory values are persisted",
+    libraryNote: "Hourly history after 48 h when air-quality history is recorded",
     missing: null,
-    limitation: "Last 48 h only until advisory values are persisted",
+    limitation: "Ranges longer than 48 h use hourly air-quality history.",
   },
   {
     id: "R10",

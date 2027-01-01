@@ -323,6 +323,94 @@ describe("report display rules", () => {
   it("exports CSV with escaped cells", () => {
     expect(toCsv(["a", "b"], [["1", "x,y"]])).toContain('"x,y"');
   });
+
+  it("fills R10 from hourly air-quality history when mq135History is listed", () => {
+    const live = buildReportFixtureBundle();
+    live.reportSources = ["mq135History"];
+    live.history.airQualityHourly = {
+      metric: "airQuality",
+      bucket: "hour",
+      sensorInstalled: true,
+      timeInTargetHours: null,
+      totalHours: null,
+      points: [
+        { timestampUtc: "2026-12-30T18:00:00.000Z", value: null, min: 18, max: 26, average: 21, sampleCount: 12 },
+      ],
+    };
+    expect(liveAvailability("R10", live)).toBe("available");
+    const week = buildRange("week", "2026-12-30T22:05:00.000Z", "America/Chicago");
+    const view = buildReportView("R10", live, week, filters);
+    expect(view.availability).toBe("available");
+    expect(view.kpis[0]?.value).not.toBe("—");
+  });
+
+  it("renders rule history as decision changes and shows a skipped reason", () => {
+    const live = buildReportFixtureBundle();
+    live.reportSources = ["ruleHistory"];
+    live.ruleHistory = [
+      {
+        id: "4",
+        ts: "2026-12-30T12:00:00.000Z",
+        ruleId: "0f8c2a1e-6b44-4d2a-9c1f-2b7e0a91d123",
+        ruleName: "Photoperiod",
+        action: "on",
+        result: "fired",
+        reason: null,
+        date: "2026-12-30",
+        deviceKind: "Photoperiod",
+        plannedOnSeconds: null,
+      },
+      {
+        id: "5",
+        ts: "2026-12-30T18:00:00.000Z",
+        ruleId: "0f8c2a1e-6b44-4d2a-9c1f-2b7e0a91d123",
+        ruleName: "Photoperiod",
+        action: "on",
+        result: "skipped",
+        reason: "condition false",
+        date: "2026-12-30",
+        deviceKind: "Photoperiod",
+        plannedOnSeconds: null,
+      },
+    ];
+    const week = buildRange("week", "2026-12-30T22:05:00.000Z", "America/Chicago");
+    const view = buildReportView("R15", live, week, filters);
+    expect(view.table.rows.some((row) => row.some((item) => item.text.includes("Skipped: condition false")))).toBe(true);
+    expect(view.limitation).toMatch(/decision change/);
+  });
+
+  it("shows No signal history for a board with no RSSI rows", () => {
+    const live = buildReportFixtureBundle();
+    live.reportSources = ["rssiHistory"];
+    live.rssiHistory = [
+      { nodeId: "climate-01", name: "Garden sensors", timestampUtc: "2026-12-30T18:00:00.000Z", dbm: -58 },
+    ];
+    const week = buildRange("week", "2026-12-30T22:05:00.000Z", "America/Chicago");
+    const view = buildReportView("R22", live, week, filters);
+    expect(view.availability).toBe("available");
+    expect(view.table.rows.some((row) => row.some((item) => item.text === "No signal history"))).toBe(true);
+  });
+
+  it("shows dosing as manual only", () => {
+    const live = buildReportFixtureBundle();
+    live.reportSources = ["dosing"];
+    live.doses = [
+      {
+        id: "1",
+        startedUtc: "2026-12-30T15:00:00.000Z",
+        substance: "phDown",
+        requestedMl: 2.5,
+        deliveredMl: 2.5,
+        status: "manual",
+        note: null,
+      },
+    ];
+    const week = buildRange("week", "2026-12-30T22:05:00.000Z", "America/Chicago");
+    const view = buildReportView("R27", live, week, filters);
+    expect(view.kpis.map((item) => item.label)).toEqual(["Doses", "Manual", "Total mL", "Days"]);
+    expect(view.table.rows[0]?.some((item) => item.text === "Manual")).toBe(true);
+    expect(view.kpis.some((item) => item.label === "Completed" || item.label === "Aborted")).toBe(false);
+  });
 });
 
 describe("report load timeout", () => {
