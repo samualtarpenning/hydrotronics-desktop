@@ -465,6 +465,11 @@
   border: 1px solid transparent;
   white-space: nowrap;
 }
+.trends-seg button.dis,
+.trends-seg button:disabled {
+  color: #4b5563;
+  cursor: not-allowed;
+}
 .trends-seg button.sel {
   background: linear-gradient(180deg, #1a2740, #132034);
   border-color: #2c4468;

@@ -105,7 +105,7 @@ export function formatMonthDayShort(date: Date, timeZone?: string | null): strin
   });
 }
 
-function zonedParts(date: Date, timeZone?: string | null): Record<string, string> {
+export function zonedParts(date: Date, timeZone?: string | null): Record<string, string> {
   const parts = new Intl.DateTimeFormat("en-US", {
     year: "numeric",
     month: "2-digit",
