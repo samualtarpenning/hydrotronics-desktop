@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useApp } from "../context/AppContext";
+import { useApp, useClock } from "../context/AppContext";
 import {
   connectionExplanation,
   connectionPresentation,
@@ -27,12 +27,12 @@ export const ConnectionIndicator: React.FC = () => {
     retrying,
     retryNow,
     setScreen,
-    serverClock,
     serverTimeZone,
     demoPopoverOpen,
     demoDetailsOpen,
   } = useApp();
 
+  const { serverClock } = useClock();
   const presentation = connectionPresentation(connectionStatus);
   const [open, setOpen] = useState(demoPopoverOpen);
   const [detailsOpen, setDetailsOpen] = useState(demoDetailsOpen);

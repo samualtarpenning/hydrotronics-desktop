@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useApp } from "../context/AppContext";
+import React, { startTransition, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { peekServerClock, useApp } from "../context/AppContext";
 import { ActuatorRunDto, HistoryPointDto } from "../types/api";
 import {
   DEMO_HISTORY,
@@ -29,6 +29,7 @@ import {
   formatStat,
   rangeWindow,
   seriesFromHistory,
+  SeriesPoint,
 } from "../utils/trends";
 import { isPhFault } from "../utils/homeMetrics";
 import { isLightsKind, relayDisplayName } from "../utils/actuators";
@@ -38,8 +39,18 @@ import { BusyButton } from "../components/loaders/BusyButton";
 import { groupRepeatedAlerts } from "../utils/trendAlarms";
 import { fetchTrendsHistory, trendsLoadError } from "../utils/trendsLoad";
 import { DEMO_LIVE7D_HISTORY, DEMO_LIVE7D_RUNS } from "../utils/demoData";
+import { trendsCacheKey } from "../utils/trendsCache";
 
 const OVERLAY_DEFAULT: TrendMetricId[] = ["humidity", "airTemp", "vpd"];
+
+export const trendsScreenPerf = { fetches: 0, lastFetchKey: "" };
+
+interface TrendsCacheEntry {
+  history: Partial<Record<TrendMetricId, HistoryPointDto[]>>;
+  prevHistory: Partial<Record<TrendMetricId, HistoryPointDto[]>>;
+  runs: Record<string, ActuatorRunDto[]>;
+  anchorMs: number;
+}
 
 function downloadCsv(filename: string, csv: string) {
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
@@ -51,14 +62,20 @@ function downloadCsv(filename: string, csv: string) {
   URL.revokeObjectURL(url);
 }
 
+function pageHidden(): boolean {
+  return typeof document !== "undefined" && document.visibilityState === "hidden";
+}
+
 export const TrendsScreen: React.FC = () => {
-  const { demoMode, api, serverClock, serverTimeZone, dashboardMetrics, readings, alerts, actuators } = useApp();
+  const { demoMode, api, serverTimeZone, dashboardMetrics, readings, alerts, actuators } = useApp();
   const live7dShot =
     demoMode && typeof window !== "undefined" && new URLSearchParams(window.location.search).get("shot") === "live7d";
   const [range, setRange] = useState<TrendRangeId>(live7dShot ? "7d" : "24h");
   const [resolution, setResolution] = useState<TrendResolution>(live7dShot ? "hourly" : "hourly");
   const [compare, setCompare] = useState(true);
   const [selected, setSelected] = useState<TrendMetricId[]>(live7dShot ? ["airTemp"] : OVERLAY_DEFAULT);
+  const deferredSelected = useDeferredValue(selected);
+  const deferredCompare = useDeferredValue(compare);
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
   const [history, setHistory] = useState<Partial<Record<TrendMetricId, HistoryPointDto[]>>>({});
@@ -69,16 +86,22 @@ export const TrendsScreen: React.FC = () => {
   const [exporting, setExporting] = useState(false);
   const [exported, setExported] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
-  const clockRef = useRef(serverClock);
-  clockRef.current = serverClock;
+  const [anchorMs, setAnchorMs] = useState(() => peekServerClock().getTime());
   const actuatorKey = actuators.map((act) => act.id).join(",");
   const firstLoad = useRef(true);
+  const cacheRef = useRef(new Map<string, TrendsCacheEntry>());
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const prevHistoryRef = useRef(prevHistory);
+  prevHistoryRef.current = prevHistory;
+  const runsRef = useRef(runs);
+  runsRef.current = runs;
 
   const timeWindow = useMemo(() => {
     const from = customFrom ? parseDateTimeLocalInput(customFrom, serverTimeZone) : null;
     const to = customTo ? parseDateTimeLocalInput(customTo, serverTimeZone) : null;
-    return rangeWindow(range, serverClock, from, to);
-  }, [range, serverClock, customFrom, customTo, serverTimeZone]);
+    return rangeWindow(range, new Date(anchorMs), from, to);
+  }, [range, anchorMs, customFrom, customTo, serverTimeZone]);
 
   useEffect(() => {
     setResolution(defaultResolution(range, timeWindow.hours));
@@ -100,11 +123,12 @@ export const TrendsScreen: React.FC = () => {
     if (demoMode) {
       const shot = new URLSearchParams(window.location.search).get("shot");
       const refresh = shot === "refresh" || shot === "perf";
+      const clock = peekServerClock();
       const source =
         shot === "live7d"
           ? DEMO_LIVE7D_HISTORY
           : shot === "perf"
-            ? demoPerfHistory(serverClock)
+            ? demoPerfHistory(clock)
             : refresh
               ? DEMO_REFRESH_HISTORY
               : DEMO_HISTORY;
@@ -112,7 +136,7 @@ export const TrendsScreen: React.FC = () => {
       const generated =
         shot === "live7d" || shot === "perf" || shot === "refresh"
           ? source
-          : demoTrendHistory(serverClock, spanHours, resolution);
+          : demoTrendHistory(clock, spanHours, resolution);
       setHistory({
         humidity: generated.humidityPct,
         airTemp: generated.airTempC,
@@ -139,9 +163,10 @@ export const TrendsScreen: React.FC = () => {
           ? DEMO_LIVE7D_RUNS
           : refresh
             ? DEMO_REFRESH_RUNS
-            : demoTrendRuns(serverClock, spanHours)
+            : demoTrendRuns(clock, spanHours)
       );
       if (shot === "perf") setRange("30d");
+      setAnchorMs(clock.getTime());
       setLoading(false);
       return;
     }
@@ -150,13 +175,48 @@ export const TrendsScreen: React.FC = () => {
     let generation = 0;
     const bucket = RESOLUTION_BUCKET[resolution];
     const actuatorIds = actuatorKey ? actuatorKey.split(",") : [];
+    const key = trendsCacheKey({ range, resolution, compare, customFrom, customTo, actuatorKey });
+    const cached = cacheRef.current.get(key);
+    if (cached) {
+      setHistory(cached.history);
+      setPrevHistory(cached.prevHistory);
+      setRuns(cached.runs);
+      setAnchorMs(cached.anchorMs);
+      if (firstLoad.current) {
+        firstLoad.current = false;
+        setLoading(false);
+      }
+    }
 
-    const load = async () => {
+    const applyResult = (
+      nextHistory: Partial<Record<TrendMetricId, HistoryPointDto[]>>,
+      nextPrev: Partial<Record<TrendMetricId, HistoryPointDto[]>>,
+      nextRuns: Record<string, ActuatorRunDto[]>,
+      nextAnchor: number
+    ) => {
+      const entry = { history: nextHistory, prevHistory: nextPrev, runs: nextRuns, anchorMs: nextAnchor };
+      cacheRef.current.set(key, entry);
+      startTransition(() => {
+        setHistory(nextHistory);
+        setPrevHistory(nextPrev);
+        setRuns(nextRuns);
+        setAnchorMs(nextAnchor);
+      });
+    };
+
+    const load = async (background: boolean) => {
+      if (background && pageHidden()) return;
       const gen = ++generation;
       const customFromDate = customFrom ? parseDateTimeLocalInput(customFrom, serverTimeZone) : null;
       const customToDate = customTo ? parseDateTimeLocalInput(customTo, serverTimeZone) : null;
-      const win = rangeWindow(range, clockRef.current, customFromDate, customToDate);
+      const clock = peekServerClock();
+      const win = rangeWindow(range, clock, customFromDate, customToDate);
+      const haveCurrent = Object.keys(historyRef.current).length > 0;
+      const havePrev = Object.keys(prevHistoryRef.current).length > 0;
+      const compareOnly = compare && haveCurrent && !havePrev && !cached;
       try {
+        trendsScreenPerf.fetches += 1;
+        trendsScreenPerf.lastFetchKey = key;
         const result = await fetchTrendsHistory(api, {
           from: win.from,
           to: win.to,
@@ -164,11 +224,19 @@ export const TrendsScreen: React.FC = () => {
           bucket,
           compare,
           actuatorIds,
+          includeCurrent: !compareOnly,
+          includeRelays: !compareOnly,
         });
         if (cancelled || gen !== generation) return;
-        setHistory((prev) => ({ ...prev, ...result.history }));
-        setPrevHistory((prev) => ({ ...prev, ...result.prevHistory }));
-        setRuns((prev) => ({ ...prev, ...result.runs }));
+        const nextHistory = compareOnly ? { ...historyRef.current, ...result.history } : { ...historyRef.current, ...result.history };
+        const nextPrev = { ...prevHistoryRef.current, ...result.prevHistory };
+        const nextRuns = compareOnly ? { ...runsRef.current, ...result.runs } : { ...runsRef.current, ...result.runs };
+        applyResult(
+          compareOnly ? historyRef.current : nextHistory,
+          nextPrev,
+          compareOnly ? runsRef.current : nextRuns,
+          win.to.getTime()
+        );
         setLoadError(trendsLoadError(result.failures));
       } catch {
         if (cancelled || gen !== generation) return;
@@ -181,13 +249,22 @@ export const TrendsScreen: React.FC = () => {
       }
     };
 
-    void load();
+    void load(Boolean(cached));
     const refresh =
-      range === "custom" ? null : window.setInterval(() => void load(), 60_000);
+      range === "custom"
+        ? null
+        : window.setInterval(() => {
+            void load(true);
+          }, 60_000);
+    const onVisible = () => {
+      if (!pageHidden()) void load(true);
+    };
+    document.addEventListener("visibilitychange", onVisible);
 
     return () => {
       cancelled = true;
       if (refresh != null) window.clearInterval(refresh);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [demoMode, api, range, customFrom, customTo, resolution, compare, actuatorKey, reloadToken, serverTimeZone]);
 
@@ -206,38 +283,53 @@ export const TrendsScreen: React.FC = () => {
     return { low, high };
   };
 
-  const chartSeries: ChartSeries[] = selected
-    .filter((id) => id !== "ph" || !phFault)
-    .map((id) => ({
-      id,
-      points: placeSeriesBuckets(
-        seriesFromHistory(history[id] ?? [], TREND_METRICS[id].temperature),
+  const fromMs = timeWindow.from.getTime();
+  const toMs = timeWindow.to.getTime();
+  const placedCache = useRef(new Map<string, SeriesPoint[]>());
+
+  const chartSeries: ChartSeries[] = useMemo(() => {
+    const cache = placedCache.current;
+    const place = (id: TrendMetricId, points: HistoryPointDto[] | undefined, from: number, to: number) => {
+      const source = points ?? [];
+      const key = `${id}|${resolution}|${serverTimeZone ?? ""}|${from}|${to}|${source.length}|${source[0]?.timestampUtc ?? ""}|${source[source.length - 1]?.timestampUtc ?? ""}`;
+      const hit = cache.get(key);
+      if (hit) return hit;
+      const placed = placeSeriesBuckets(
+        seriesFromHistory(source, TREND_METRICS[id].temperature),
         resolution,
         serverTimeZone,
-        timeWindow.from.getTime(),
-        timeWindow.to.getTime()
-      ),
-      previous: compare
-        ? placeSeriesBuckets(
-            seriesFromHistory(prevHistory[id] ?? [], TREND_METRICS[id].temperature),
-            resolution,
-            serverTimeZone,
-            timeWindow.from.getTime() - (timeWindow.to.getTime() - timeWindow.from.getTime()),
-            timeWindow.from.getTime()
-          )
-        : undefined,
-    }));
+        from,
+        to
+      );
+      cache.set(key, placed);
+      return placed;
+    };
+    return deferredSelected
+      .filter((id) => id !== "ph" || !phFault)
+      .map((id) => ({
+        id,
+        points: place(id, history[id], fromMs, toMs),
+        previous: deferredCompare ? place(id, prevHistory[id], fromMs - (toMs - fromMs), fromMs) : undefined,
+      }));
+  }, [deferredSelected, phFault, history, prevHistory, resolution, serverTimeZone, fromMs, toMs, deferredCompare]);
 
-  const lanes: RelayLane[] = actuators.map((act) => ({
-    id: act.id,
-    name: relayDisplayName(act.kind, act.id, act.name),
-    kind: isLightsKind(act.kind) ? "lights" : String(act.kind),
-    runs: runs[act.id] ?? [],
-  }));
+  const lanes: RelayLane[] = useMemo(
+    () =>
+      actuators.map((act) => ({
+        id: act.id,
+        name: relayDisplayName(act.kind, act.id, act.name),
+        kind: isLightsKind(act.kind) ? "lights" : String(act.kind),
+        runs: runs[act.id] ?? [],
+      })),
+    [actuators, runs]
+  );
 
-  const rangeAlerts = alertsInRange(alerts, timeWindow.from, timeWindow.to);
-  const groupedAlerts = groupRepeatedAlerts(rangeAlerts);
-  const axisAssignments = assignTrendAxes(selected.filter((id) => id !== "ph" || !phFault));
+  const rangeAlerts = useMemo(() => alertsInRange(alerts, timeWindow.from, timeWindow.to), [alerts, timeWindow.from, timeWindow.to]);
+  const groupedAlerts = useMemo(() => groupRepeatedAlerts(rangeAlerts), [rangeAlerts]);
+  const axisAssignments = useMemo(
+    () => assignTrendAxes(selected.filter((id) => id !== "ph" || !phFault)),
+    [selected, phFault]
+  );
   const axisSideLabel = (id: TrendMetricId) => {
     const side = axisAssignments.find((axis) => axis.id === id)?.side;
     if (side === "left") return "left";
@@ -245,7 +337,25 @@ export const TrendsScreen: React.FC = () => {
     if (side === "far") return "far right";
     return null;
   };
-  const humidityBand = bandFor("humidity");
+  const humidityBand = useMemo(() => bandFor("humidity"), [dashboardMetrics]);
+  const summaryStats = useMemo(() => {
+    const ids = ["humidity", "airTemp", "vpd", "ph"] as TrendMetricId[];
+    return Object.fromEntries(
+      ids.map((id) => {
+        const band = bandFor(id);
+        return [id, computeSeriesStats(seriesFromHistory(history[id] ?? [], TREND_METRICS[id].temperature), band.low, band.high)];
+      })
+    ) as Record<TrendMetricId, ReturnType<typeof computeSeriesStats>>;
+  }, [history, dashboardMetrics]);
+  const compareStats = useMemo(() => {
+    return (["humidity", "airTemp", "vpd"] as TrendMetricId[]).map((id) => {
+      const meta = TREND_METRICS[id];
+      const band = bandFor(id);
+      const current = computeSeriesStats(seriesFromHistory(history[id] ?? [], meta.temperature), band.low, band.high);
+      const previous = computeSeriesStats(seriesFromHistory(prevHistory[id] ?? [], meta.temperature), band.low, band.high);
+      return { id, meta, current, previous };
+    });
+  }, [history, prevHistory, dashboardMetrics]);
 
   const toggleMetric = (id: TrendMetricId) => {
     if (id === "ph" && phFault) return;
@@ -295,7 +405,17 @@ export const TrendsScreen: React.FC = () => {
             ["30d", "30 d"],
             ["custom", "Custom…"],
           ] as Array<[TrendRangeId, string]>).map(([id, label]) => (
-            <button key={id} type="button" className={range === id ? "sel" : ""} onClick={() => setRange(id)}>
+            <button
+              key={id}
+              type="button"
+              className={range === id ? "sel" : ""}
+              onClick={() => {
+                setRange(id);
+                if (id === "custom" && !customTo) {
+                  setCustomTo(formatDateTimeLocalInput(peekServerClock(), serverTimeZone));
+                }
+              }}
+            >
               {label}
             </button>
           ))}
@@ -349,7 +469,7 @@ export const TrendsScreen: React.FC = () => {
             To
             <input
               type="datetime-local"
-              value={customTo || formatDateTimeLocalInput(serverClock, serverTimeZone)}
+              value={customTo}
               onChange={(e) => setCustomTo(e.target.value)}
             />
           </label>
@@ -450,10 +570,10 @@ export const TrendsScreen: React.FC = () => {
             from={timeWindow.from}
             to={timeWindow.to}
             series={chartSeries}
-            humidityBand={selected.includes("humidity") ? humidityBand : null}
+            humidityBand={deferredSelected.includes("humidity") ? humidityBand : null}
             alerts={rangeAlerts}
             lanes={lanes}
-            compare={compare}
+            compare={deferredCompare}
             timeZone={serverTimeZone}
             resolution={resolution}
           />
@@ -485,29 +605,19 @@ export const TrendsScreen: React.FC = () => {
           </section>
           <section className="card trends-panel trends-compare">
             <h3>Compared with previous period</h3>
-            {(["humidity", "airTemp", "vpd"] as TrendMetricId[]).map((id) => {
-              const meta = TREND_METRICS[id];
-              const band = bandFor(id);
-              const current = computeSeriesStats(seriesFromHistory(history[id] ?? [], meta.temperature), band.low, band.high);
-              const previous = computeSeriesStats(seriesFromHistory(prevHistory[id] ?? [], meta.temperature), band.low, band.high);
-              return (
-                <div key={id} className="row num">
-                  <span>{meta.label} avg</span>
-                  <b>
-                    {formatStat(current.avg, meta.digits)} {meta.unit}{" "}
-                    <span>{compareDelta(current.avg, previous.avg, meta.digits)}</span>
-                  </b>
-                </div>
-              );
-            })}
+            {compareStats.map(({ id, meta, current, previous }) => (
+              <div key={id} className="row num">
+                <span>{meta.label} avg</span>
+                <b>
+                  {formatStat(current.avg, meta.digits)} {meta.unit}{" "}
+                  <span>{compareDelta(current.avg, previous.avg, meta.digits)}</span>
+                </b>
+              </div>
+            ))}
             <div className="row num">
               <span>Humidity in range</span>
               <b>
-                {formatStat(
-                  computeSeriesStats(seriesFromHistory(history.humidity ?? [], false), humidityBand.low, humidityBand.high).inRangePct,
-                  0
-                )}{" "}
-                %
+                {formatStat(summaryStats.humidity.inRangePct, 0)} %
               </b>
             </div>
           </section>
@@ -518,7 +628,7 @@ export const TrendsScreen: React.FC = () => {
         {(["humidity", "airTemp", "vpd"] as TrendMetricId[]).map((id) => {
           const meta = TREND_METRICS[id];
           const band = bandFor(id);
-          const stats = computeSeriesStats(seriesFromHistory(history[id] ?? [], meta.temperature), band.low, band.high);
+          const stats = summaryStats[id];
           const inClass = stats.inRangePct == null ? "" : stats.inRangePct < 80 ? "bad" : "good";
           return (
             <section key={id} className="card trends-stat">
@@ -564,8 +674,7 @@ export const TrendsScreen: React.FC = () => {
           ) : (
             <div className="g num">
               {(() => {
-                const band = bandFor("ph");
-                const stats = computeSeriesStats(seriesFromHistory(history.ph ?? [], false), band.low, band.high);
+                const stats = summaryStats.ph;
                 return (
                   <>
                     <div>

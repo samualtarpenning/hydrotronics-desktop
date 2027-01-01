@@ -1,5 +1,5 @@
 import React from "react";
-import { useApp } from "../context/AppContext";
+import { useApp, useClock } from "../context/AppContext";
 import {
   CameraOutlineIcon,
   ChipIcon,
@@ -172,7 +172,6 @@ export const SystemScreen: React.FC = () => {
     lastConnectedAt,
     systemStatus,
     systemTime,
-    serverClock,
     latencyMs,
     latencyHistory,
     lastClockSyncAt,
@@ -189,6 +188,7 @@ export const SystemScreen: React.FC = () => {
     demoMode,
     startupHydrated,
   } = useApp();
+  const { serverClock } = useClock();
 
   const openUpdates = (target: string) => {
     setFocusUpdateTarget(target);

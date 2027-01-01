@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { useApp } from "../context/AppContext";
+import { useApp, useClock } from "../context/AppContext";
 import { DashboardMetricDto, HistoryPointDto } from "../types/api";
 import { formatClock, formatTempF } from "../utils/format";
 import { canonicalMetric, isMetricInstalled } from "../utils/readingsNormalize";
@@ -47,7 +47,6 @@ export const HomeScreen: React.FC = () => {
     readings,
     dashboardMetrics,
     actuators,
-    serverClock,
     setScreen,
     connectionStatus,
     relayCommands,
@@ -56,6 +55,7 @@ export const HomeScreen: React.FC = () => {
     api,
     serverTimeZone,
   } = useApp();
+  const { serverClock } = useClock();
 
   const [history, setHistory] = useState<Record<string, HistoryPointDto[]>>({});
   const [history14, setHistory14] = useState<Record<string, HistoryPointDto[]>>({});

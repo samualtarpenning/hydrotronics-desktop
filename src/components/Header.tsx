@@ -1,5 +1,5 @@
 import React from "react";
-import { useApp } from "../context/AppContext";
+import { useApp, useClock } from "../context/AppContext";
 import { ScreenId } from "../types/api";
 import { formatClock, formatUniversalVersion } from "../utils/format";
 import { ConnectionIndicator } from "./ConnectionIndicator";
@@ -17,8 +17,13 @@ const SCREEN_TITLES: Record<ScreenId, string> = {
   system: "System",
 };
 
+const HeaderClock: React.FC<{ timeZone?: string }> = ({ timeZone }) => {
+  const { serverClock } = useClock();
+  return <div className="header-clock num">{formatClock(serverClock, false, timeZone)}</div>;
+};
+
 export const Header: React.FC = () => {
-  const { screen, serverClock, serverTimeZone, availableUpdateCount, universalServerVersion, setScreen } = useApp();
+  const { screen, serverTimeZone, availableUpdateCount, universalServerVersion, setScreen } = useApp();
   const versionLabel = formatUniversalVersion(universalServerVersion);
   const serverVersionLabel = `Server version ${versionLabel}`;
   const updateWord = availableUpdateCount === 1 ? "update" : "updates";
@@ -51,7 +56,7 @@ export const Header: React.FC = () => {
 
         <div className="header-divider" />
 
-        <div className="header-clock num">{formatClock(serverClock, false, serverTimeZone)}</div>
+        <HeaderClock timeZone={serverTimeZone} />
       </div>
     </header>
   );

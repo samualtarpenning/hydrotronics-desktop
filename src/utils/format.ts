@@ -32,13 +32,43 @@ export function formatUniversalVersion(raw: string | null | undefined): string {
   return cleaned ? `v${cleaned}` : "v—";
 }
 
+const zoneCache = new Map<string, string | undefined>();
+const partsFormatters = new Map<string, Intl.DateTimeFormat>();
+const parseCache = new Map<string, number>();
+
+function formatterKey(timeZone?: string): string {
+  return timeZone ?? "";
+}
+
+function partsFormatter(timeZone?: string): Intl.DateTimeFormat {
+  const key = formatterKey(timeZone);
+  const cached = partsFormatters.get(key);
+  if (cached) return cached;
+  const created = new Intl.DateTimeFormat("en-US", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+    ...(timeZone ? { timeZone } : {}),
+  });
+  partsFormatters.set(key, created);
+  return created;
+}
+
 /** Valid IANA zone, or undefined so callers fall back to the machine zone. */
 export function safeTimeZone(timeZone?: string | null): string | undefined {
   if (!timeZone || !timeZone.trim()) return undefined;
+  const raw = timeZone.trim();
+  if (zoneCache.has(raw)) return zoneCache.get(raw);
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone: timeZone.trim() }).format(new Date());
-    return timeZone.trim();
+    partsFormatter(raw).format(new Date());
+    zoneCache.set(raw, raw);
+    return raw;
   } catch {
+    zoneCache.set(raw, undefined);
     return undefined;
   }
 }
@@ -106,16 +136,7 @@ export function formatMonthDayShort(date: Date, timeZone?: string | null): strin
 }
 
 export function zonedParts(date: Date, timeZone?: string | null): Record<string, string> {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-    ...zoneOpts(timeZone),
-  }).formatToParts(date);
+  const parts = partsFormatter(safeTimeZone(timeZone)).formatToParts(date);
   const out: Record<string, string> = {};
   for (const part of parts) {
     if (part.type !== "literal") out[part.type] = part.value;
@@ -172,6 +193,9 @@ export function parseDateTimeLocalInput(value: string, timeZone?: string | null)
     const local = new Date(value);
     return Number.isNaN(local.getTime()) ? null : local;
   }
+  const cacheKey = `${zone}|${value}`;
+  const cached = parseCache.get(cacheKey);
+  if (cached != null) return new Date(cached);
   const wanted = Date.UTC(
     Number(match[1]),
     Number(match[2]) - 1,
@@ -193,6 +217,7 @@ export function parseDateTimeLocalInput(value: string, timeZone?: string | null)
     );
     utc += wanted - shown;
   }
+  parseCache.set(cacheKey, utc);
   return new Date(utc);
 }
 

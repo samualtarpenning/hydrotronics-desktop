@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useApp } from "../context/AppContext";
+import { useApp, useClock } from "../context/AppContext";
 import { CameraStillDto } from "../types/api";
 import {
   formatBytes,
@@ -33,7 +33,6 @@ export const VideoScreen: React.FC = () => {
     config,
     signalRState,
     latencyMs,
-    serverClock,
     serverTimeZone,
     readings,
     actuators,
@@ -45,6 +44,7 @@ export const VideoScreen: React.FC = () => {
     selectedStillId,
     setSelectedStillId,
   } = useApp();
+  const { serverClock } = useClock();
 
   const [fullscreen, setFullscreen] = useState(false);
   const [capturing, setCapturing] = useState(false);

@@ -25,6 +25,8 @@ export async function fetchTrendsHistory(
     bucket: string;
     compare: boolean;
     actuatorIds: string[];
+    includeCurrent?: boolean;
+    includeRelays?: boolean;
   }
 ): Promise<TrendsLoadResult> {
   const prev = previousWindow(options.from, options.to);
@@ -32,16 +34,20 @@ export async function fetchTrendsHistory(
     options.from,
     options.to.getTime() - options.from.getTime()
   );
+  const includeCurrent = options.includeCurrent !== false;
+  const includeRelays = options.includeRelays !== false;
 
   const [metricResults, relayResults] = await Promise.all([
     Promise.allSettled(
       TREND_METRIC_IDS.map(async (id) => {
         const metric = TREND_METRICS[id].historyMetric;
-        const current = await api.getHistory(metric, options.hours, {
-          from: options.from,
-          to: options.to,
-          bucket: options.bucket,
-        });
+        const current = includeCurrent
+          ? await api.getHistory(metric, options.hours, {
+              from: options.from,
+              to: options.to,
+              bucket: options.bucket,
+            })
+          : [];
         let previous: HistoryPointDto[] = [];
         let previousFailed = false;
         if (options.compare) {
@@ -58,12 +64,14 @@ export async function fetchTrendsHistory(
         return { id, current, previous, previousFailed };
       })
     ),
-    Promise.allSettled(
-      options.actuatorIds.map(async (id) => {
-        const list = await api.getActuatorHistory(id, lookbackFrom, options.to);
-        return [id, list] as const;
-      })
-    ),
+    includeRelays
+      ? Promise.allSettled(
+          options.actuatorIds.map(async (id) => {
+            const list = await api.getActuatorHistory(id, lookbackFrom, options.to);
+            return [id, list] as const;
+          })
+        )
+      : Promise.resolve([]),
   ]);
 
   const history: Partial<Record<TrendMetricId, HistoryPointDto[]>> = {};
@@ -74,7 +82,7 @@ export async function fetchTrendsHistory(
     const id = TREND_METRIC_IDS[index];
     const label = TREND_METRICS[id].label;
     if (result.status === "fulfilled") {
-      history[id] = result.value.current;
+      if (includeCurrent) history[id] = result.value.current;
       prevHistory[id] = result.value.previous;
       if (result.value.previousFailed) failures.push(`${label} previous period`);
     } else {

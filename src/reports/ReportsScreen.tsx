@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useApp } from "../context/AppContext";
+import { useApp, useClock } from "../context/AppContext";
 import { formatDateTimeLocalInput } from "../utils/format";
 import { REPORT_BY_ID, REPORT_CATALOG, REPORT_GROUPS, isReportId } from "./catalog";
 import { buildReportView, liveAvailability } from "./definitions";
@@ -37,7 +37,8 @@ function toggleValue(list: string[], value: string): string[] {
 }
 
 export const ReportsScreen: React.FC = () => {
-  const { demoMode, api, serverClock, serverTimeZone, systemTime, showToast } = useApp();
+  const { demoMode, api, serverTimeZone, systemTime, showToast } = useApp();
+  const { serverClock } = useClock();
   const timezone = resolveReportTimeZone(serverTimeZone);
   const nowUtc = demoMode ? REPORT_FIXTURE_NOW : (systemTime?.utcNow ?? serverClock.toISOString());
   const [retryToken, setRetryToken] = useState(0);

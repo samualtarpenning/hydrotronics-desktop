@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { useApp } from "../context/AppContext";
+import { useApp, useClock } from "../context/AppContext";
 import { ActuatorDto } from "../types/api";
 import { ExhaustIcon, FanIcon, LightsIcon, PumpIcon } from "../components/Icons";
 import { isLightsKind, sortActuatorsByRelayIndex } from "../utils/actuators";
@@ -48,10 +48,10 @@ export const ControlsScreen: React.FC = () => {
     failRelayCommand,
     dismissRelayError,
     relayAnnouncement,
-    nowMs,
     relayUpdating,
     startupHydrated,
   } = useApp();
+  const { nowMs } = useClock();
   const disabled = controlsPaused || relayUpdating;
   const tooltip = relayUpdating
     ? "Relay controller is updating"
