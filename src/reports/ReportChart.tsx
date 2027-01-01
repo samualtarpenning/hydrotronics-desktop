@@ -43,9 +43,14 @@ function drawHeatmap(canvas: HTMLCanvasElement, chart: ReportChartModel): void {
     heat.cols.forEach((_, colIndex) => {
       const cell = heat.cells.find((item) => item.row === rowIndex && item.col === colIndex);
       const value = cell?.value;
-      const t = value === null || value === undefined ? 0 : (value - heat.min) / (heat.max - heat.min || 1);
-      ctx.fillStyle = value === null || value === undefined ? "#1C2430" : `rgba(255, 159, 10, ${0.15 + t * 0.75})`;
+      const blank = value === null || value === undefined;
+      const t = blank ? 0 : (value - heat.min) / (heat.max - heat.min || 1);
+      ctx.fillStyle = blank ? "#0B1016" : `rgba(255, 159, 10, ${0.15 + t * 0.75})`;
       ctx.fillRect(left + colIndex * cellW + 1, top + rowIndex * cellH + 1, Math.max(1, cellW - 2), Math.max(1, cellH - 2));
+      if (blank) {
+        ctx.strokeStyle = "#243040";
+        ctx.strokeRect(left + colIndex * cellW + 1.5, top + rowIndex * cellH + 1.5, Math.max(1, cellW - 3), Math.max(1, cellH - 3));
+      }
     });
   });
 }

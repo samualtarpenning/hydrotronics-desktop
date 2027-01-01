@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { loadCapabilities } from "../api/reportSources";
 import {
   ActuatorDto,
   AlertDto,
@@ -1063,6 +1064,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     hydrateRef.current = hydrate;
+    void loadCapabilities(api, true);
     void hydrate();
 
     const hub = new HydrotronicsSignalRClient(config.signalrHubUrl, config.apiKey, {
@@ -1132,6 +1134,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       },
       onReconnected: () => {
         if (!cancelled) {
+          void loadCapabilities(api, true);
           void hydrate();
           void updatesRef.current.resyncUpdatesAfterReconnect();
         }
