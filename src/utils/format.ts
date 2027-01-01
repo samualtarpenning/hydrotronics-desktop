@@ -86,6 +86,16 @@ export function formatDateTime(date: Date, timeZone?: string | null): string {
   });
 }
 
+/** Month, day, and clock in the server zone, e.g. "Dec 30 1:13 PM". */
+export function formatMonthDayClock(date: Date, timeZone?: string | null): string {
+  const day = date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    ...zoneOpts(timeZone),
+  });
+  return `${day} ${formatClock(date, false, timeZone)}`;
+}
+
 /** Short month/day in the server zone, e.g. "Dec 31". */
 export function formatMonthDayShort(date: Date, timeZone?: string | null): string {
   return date.toLocaleDateString("en-US", {

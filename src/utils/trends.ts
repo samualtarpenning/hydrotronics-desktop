@@ -201,6 +201,25 @@ export function alertsInRange(alerts: AlertDto[], from: Date, to: Date): AlertDt
     .sort((a, b) => Date.parse(b.createdAtUtc) - Date.parse(a.createdAtUtc));
 }
 
+export type TrendAxisSide = "left" | "right" | "far";
+
+export interface TrendAxisAssignment {
+  id: TrendMetricId;
+  side: TrendAxisSide;
+}
+
+const AXIS_ORDER: TrendMetricId[] = ["humidity", "airTemp", "vpd", "ph", "airQuality"];
+const AXIS_SIDES: TrendAxisSide[] = ["left", "right", "far"];
+
+/** Only selected metrics get an axis. A single selected metric uses the left axis. */
+export function assignTrendAxes(selected: TrendMetricId[]): TrendAxisAssignment[] {
+  const ordered = AXIS_ORDER.filter((id) => selected.includes(id));
+  return ordered.slice(0, 3).map((id, index) => ({
+    id,
+    side: ordered.length === 1 ? "left" : AXIS_SIDES[index],
+  }));
+}
+
 export function nearestPoint(series: SeriesPoint[], t: number): SeriesPoint | null {
   if (series.length === 0) return null;
   let best = series[0];

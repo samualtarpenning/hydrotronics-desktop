@@ -18,6 +18,7 @@ import {
 
 export const DEMO_NOW_TIMERS = new Date(2026, 11, 22, 22, 15, 0);
 export const DEMO_NOW_REFRESH = new Date("2026-12-31T22:05:00Z");
+export const DEMO_NOW_LIVE7D = new Date("2026-12-31T23:58:00Z");
 export const DEMO_NOW_VIDEO = new Date("2026-12-22T18:42:18-06:00");
 export const DEMO_NOW_CONTROLS = new Date("2026-12-22T18:56:00-06:00");
 export const DEMO_NOW_PENDING = new Date(2026, 11, 22, 19, 31, 0);
@@ -1103,3 +1104,95 @@ export function demoTimersForShot(shot: TimersShot | null): {
   }
   return { actuators: DEMO_TIMERS_ACTUATORS_RULES, rules: DEMO_FRUITING_RULES };
 }
+
+export const DEMO_LIVE7D_ACTUATORS: ActuatorDto[] = DEMO_REFRESH_ACTUATORS.map((actuator) => ({
+  ...actuator,
+  name:
+    actuator.kind === "lights"
+      ? "Lights"
+      : actuator.kind === "pump"
+        ? "pump"
+        : actuator.kind === "fan"
+          ? "fan"
+          : "exhaust",
+  on: false,
+}));
+
+export const DEMO_LIVE7D_HISTORY: Record<string, HistoryPointDto[]> = {
+  airTempC: historyAround(DEMO_NOW_LIVE7D, 168, (i, n) => {
+    const t = i / (n - 1);
+    return 22.4 + Math.sin(i / 9) * 1.1 + t * 0.6;
+  }),
+  humidityPct: historyAround(DEMO_NOW_LIVE7D, 168, (i) => 42 + Math.cos(i / 11) * 6),
+  vpdKpa: historyAround(DEMO_NOW_LIVE7D, 168, (i) => 1.7 + Math.sin(i / 13) * 0.2),
+  ph: historyAround(DEMO_NOW_LIVE7D, 168, () => null),
+};
+
+function live7dRun(id: string, kind: string, fromUtc: string, toUtc: string): ActuatorRunDto {
+  return { actuatorId: id, actuatorKind: kind, onFromUtc: fromUtc, toUtc };
+}
+
+export const DEMO_LIVE7D_RUNS: Record<string, ActuatorRunDto[]> = {
+  "act-lights": [
+    live7dRun("act-lights", "lights", "2026-12-24T12:00:00Z", "2026-12-24T22:00:00Z"),
+    live7dRun("act-lights", "lights", "2026-12-25T12:00:00Z", "2026-12-25T22:00:00Z"),
+    live7dRun("act-lights", "lights", "2026-12-26T12:00:00Z", "2026-12-26T22:00:00Z"),
+    live7dRun("act-lights", "lights", "2026-12-27T12:00:00Z", "2026-12-27T22:00:00Z"),
+    live7dRun("act-lights", "lights", "2026-12-28T12:00:00Z", "2026-12-28T22:00:00Z"),
+    live7dRun("act-lights", "lights", "2026-12-29T12:00:00Z", "2026-12-29T22:00:00Z"),
+    live7dRun("act-lights", "lights", "2026-12-30T12:00:00Z", "2026-12-30T22:00:00Z"),
+    live7dRun("act-lights", "lights", "2026-12-31T12:00:00Z", "2026-12-31T22:00:00Z"),
+  ],
+  "act-pump": [
+    live7dRun("act-pump", "pump", "2026-12-24T18:00:00Z", "2026-12-24T18:04:00Z"),
+    live7dRun("act-pump", "pump", "2026-12-27T18:00:00Z", "2026-12-27T18:04:00Z"),
+    live7dRun("act-pump", "pump", "2026-12-31T16:00:00Z", "2026-12-31T16:04:00Z"),
+    live7dRun("act-pump", "pump", "2026-12-31T21:00:00Z", "2026-12-31T21:04:00Z"),
+  ],
+  "act-fan": [
+    live7dRun("act-fan", "fan", "2026-12-24T12:00:00Z", "2026-12-24T22:00:00Z"),
+    live7dRun("act-fan", "fan", "2026-12-28T12:00:00Z", "2026-12-28T22:00:00Z"),
+    live7dRun("act-fan", "fan", "2026-12-31T12:00:00Z", "2026-12-31T22:00:00Z"),
+  ],
+  "act-exhaust": [
+    live7dRun("act-exhaust", "exhaust", "2026-12-24T16:00:00Z", "2026-12-24T18:00:00Z"),
+    live7dRun("act-exhaust", "exhaust", "2026-12-26T18:00:00Z", "2026-12-26T20:00:00Z"),
+    live7dRun("act-exhaust", "exhaust", "2026-12-31T18:00:00Z", "2026-12-31T22:00:00Z"),
+  ],
+};
+
+function live7dAlerts(): AlertDto[] {
+  const alerts: AlertDto[] = [];
+  const faultStart = Date.parse("2026-12-30T19:13:00Z");
+  const faultEnd = DEMO_NOW_LIVE7D.getTime();
+  const faultCount = 180;
+  for (let i = 0; i < faultCount; i++) {
+    const t = faultStart + Math.round(((faultEnd - faultStart) * i) / (faultCount - 1));
+    alerts.push({
+      id: `live-fault-${i}`,
+      severity: "warning",
+      category: "sensor",
+      title: "Temperature sensor fault",
+      message: "Temperature sensor fault",
+      metric: "temperature",
+      createdAtUtc: new Date(t).toISOString(),
+      acknowledgedAtUtc: null,
+    });
+  }
+  for (let i = 0; i < 24; i++) {
+    const t = Date.parse("2026-12-31T13:11:00Z") + i * 20 * 60_000;
+    alerts.push({
+      id: `live-vpd-${i}`,
+      severity: "critical",
+      category: "crop",
+      title: "VPD high",
+      message: "VPD high",
+      metric: "vpd",
+      createdAtUtc: new Date(Math.min(t, faultEnd)).toISOString(),
+      acknowledgedAtUtc: null,
+    });
+  }
+  return alerts;
+}
+
+export const DEMO_LIVE7D_ALERTS: AlertDto[] = live7dAlerts();

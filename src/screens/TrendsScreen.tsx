@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useApp } from "../context/AppContext";
-import { ActuatorRunDto, AlertDto, HistoryPointDto } from "../types/api";
+import { ActuatorRunDto, HistoryPointDto } from "../types/api";
 import { DEMO_HISTORY, DEMO_REFRESH_HISTORY, DEMO_REFRESH_RUNS, demoPerfHistory } from "../utils/demoData";
-import { celsiusToFahrenheit, formatDateTime, formatDateTimeLocalInput, parseDateTimeLocalInput } from "../utils/format";
+import { celsiusToFahrenheit, formatDateTime, formatDateTimeLocalInput, formatMonthDayClock, parseDateTimeLocalInput } from "../utils/format";
 import { canonicalMetric, isMetricInstalled } from "../utils/readingsNormalize";
 import { TrendsChart, ChartSeries, RelayLane } from "../components/TrendsChart";
 import {
@@ -12,6 +12,7 @@ import {
   TrendResolution,
   RESOLUTION_BUCKET,
   alertsInRange,
+  assignTrendAxes,
   buildTrendsCsv,
   compareDelta,
   computeSeriesStats,
@@ -21,7 +22,10 @@ import {
   seriesFromHistory,
 } from "../utils/trends";
 import { isPhFault } from "../utils/homeMetrics";
-import { isLightsKind } from "../utils/actuators";
+import { isLightsKind, relayDisplayName } from "../utils/actuators";
+import { groupRepeatedAlerts } from "../utils/trendAlarms";
+import { actuatorHistoryLookbackStart } from "../utils/relayTimeline";
+import { DEMO_LIVE7D_HISTORY, DEMO_LIVE7D_RUNS } from "../utils/demoData";
 
 const OVERLAY_DEFAULT: TrendMetricId[] = ["humidity", "airTemp", "vpd"];
 
@@ -37,10 +41,12 @@ function downloadCsv(filename: string, csv: string) {
 
 export const TrendsScreen: React.FC = () => {
   const { demoMode, api, serverClock, serverTimeZone, dashboardMetrics, readings, alerts, actuators } = useApp();
-  const [range, setRange] = useState<TrendRangeId>("24h");
+  const live7dShot =
+    demoMode && typeof window !== "undefined" && new URLSearchParams(window.location.search).get("shot") === "live7d";
+  const [range, setRange] = useState<TrendRangeId>(live7dShot ? "7d" : "24h");
   const [resolution, setResolution] = useState<TrendResolution>("hourly");
   const [compare, setCompare] = useState(true);
-  const [selected, setSelected] = useState<TrendMetricId[]>(OVERLAY_DEFAULT);
+  const [selected, setSelected] = useState<TrendMetricId[]>(live7dShot ? ["airTemp"] : OVERLAY_DEFAULT);
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
   const [history, setHistory] = useState<Partial<Record<TrendMetricId, HistoryPointDto[]>>>({});
@@ -70,7 +76,14 @@ export const TrendsScreen: React.FC = () => {
     if (demoMode) {
       const shot = new URLSearchParams(window.location.search).get("shot");
       const refresh = shot === "refresh" || shot === "perf";
-      const source = shot === "perf" ? demoPerfHistory(serverClock) : refresh ? DEMO_REFRESH_HISTORY : DEMO_HISTORY;
+      const source =
+        shot === "live7d"
+          ? DEMO_LIVE7D_HISTORY
+          : shot === "perf"
+            ? demoPerfHistory(serverClock)
+            : refresh
+              ? DEMO_REFRESH_HISTORY
+              : DEMO_HISTORY;
       setHistory({
         humidity: source.humidityPct,
         airTemp: source.airTempC,
@@ -89,7 +102,7 @@ export const TrendsScreen: React.FC = () => {
           average: p.average == null ? null : Math.max(0.4, p.average - 0.2),
         })),
       });
-      setRuns(refresh ? DEMO_REFRESH_RUNS : {});
+      setRuns(shot === "live7d" ? DEMO_LIVE7D_RUNS : refresh ? DEMO_REFRESH_RUNS : {});
       if (shot === "perf") setRange("30d");
       return;
     }
@@ -136,9 +149,15 @@ export const TrendsScreen: React.FC = () => {
         setPrevHistory(nextPrev);
         setLoadError(null);
 
+        const lookbackFrom = actuatorHistoryLookbackStart(
+          timeWindow.from,
+          timeWindow.to.getTime() - timeWindow.from.getTime()
+        );
         const runEntries = await Promise.all(
           actuators.map(async (act) => {
-            const list = await api.getActuatorHistory(act.id, timeWindow.from, timeWindow.to).catch(() => [] as ActuatorRunDto[]);
+            const list = await api
+              .getActuatorHistory(act.id, lookbackFrom, timeWindow.to)
+              .catch(() => [] as ActuatorRunDto[]);
             return [act.id, list] as const;
           })
         );
@@ -182,12 +201,21 @@ export const TrendsScreen: React.FC = () => {
 
   const lanes: RelayLane[] = actuators.map((act) => ({
     id: act.id,
-    name: act.name,
+    name: relayDisplayName(act.kind, act.id, act.name),
     kind: isLightsKind(act.kind) ? "lights" : String(act.kind),
     runs: runs[act.id] ?? [],
   }));
 
   const rangeAlerts = alertsInRange(alerts, timeWindow.from, timeWindow.to);
+  const groupedAlerts = groupRepeatedAlerts(rangeAlerts);
+  const axisAssignments = assignTrendAxes(selected.filter((id) => id !== "ph" || !phFault));
+  const axisSideLabel = (id: TrendMetricId) => {
+    const side = axisAssignments.find((axis) => axis.id === id)?.side;
+    if (side === "left") return "left";
+    if (side === "right") return "right";
+    if (side === "far") return "far right";
+    return null;
+  };
   const humidityBand = bandFor("humidity");
 
   const toggleMetric = (id: TrendMetricId) => {
@@ -313,23 +341,31 @@ export const TrendsScreen: React.FC = () => {
               {formatDateTime(timeWindow.from, serverTimeZone)} → {formatDateTime(timeWindow.to, serverTimeZone)}
             </div>
             <div className="trends-legend">
-              <span>
-                <i className="ln" style={{ background: "#5AC8FA" }} /> Humidity (left)
-              </span>
-              <span>
-                <i className="ln" style={{ background: "#FF9F0A" }} /> Air temp (right)
-              </span>
-              <span>
-                <i className="ln" style={{ background: "#BF5AF2" }} /> VPD (far right)
-              </span>
-              {compare && (
+              {selected.includes("humidity") && axisSideLabel("humidity") && (
                 <span>
-                  <i className="dash" style={{ borderColor: "#5AC8FA" }} /> Previous period
+                  <i className="ln" style={{ background: "#5AC8FA" }} /> Humidity ({axisSideLabel("humidity")})
                 </span>
               )}
-              <span>
-                <i className="band" /> Target band
-              </span>
+              {selected.includes("airTemp") && axisSideLabel("airTemp") && (
+                <span>
+                  <i className="ln" style={{ background: "#FF9F0A" }} /> Air temp ({axisSideLabel("airTemp")})
+                </span>
+              )}
+              {selected.includes("vpd") && axisSideLabel("vpd") && (
+                <span>
+                  <i className="ln" style={{ background: "#BF5AF2" }} /> VPD ({axisSideLabel("vpd")})
+                </span>
+              )}
+              {compare && (
+                <span>
+                  <i className="dash" style={{ borderColor: "#FF9F0A" }} /> Previous period
+                </span>
+              )}
+              {selected.includes("humidity") && (
+                <span>
+                  <i className="band" /> Target band
+                </span>
+              )}
               <span>
                 <i className="mk" style={{ background: "#FF453A" }} /> Critical
               </span>
@@ -348,6 +384,7 @@ export const TrendsScreen: React.FC = () => {
             lanes={lanes}
             compare={compare}
             timeZone={serverTimeZone}
+            resolution={resolution}
           />
         </section>
 
@@ -356,19 +393,24 @@ export const TrendsScreen: React.FC = () => {
             <h3>
               Alarms in range <small>{rangeAlerts.length}</small>
             </h3>
-            {rangeAlerts.length === 0 && <div className="trends-empty">No alarms in this range.</div>}
-            {rangeAlerts.slice(0, 6).map((alert: AlertDto) => (
-              <div key={alert.id} className="trends-event">
-                <span className="mk" style={{ background: /crit/i.test(alert.severity) ? "#FF453A" : "#F59F00" }} />
-                <div>
-                  <div className="t">{alert.title || alert.message}</div>
-                  <div className="d num">
-                    {formatDateTime(new Date(alert.createdAtUtc), serverTimeZone)}
-                    {alert.clearedAtUtc ? "" : " · active"}
+            {groupedAlerts.length === 0 && <div className="trends-empty">No alarms in this range.</div>}
+            {groupedAlerts.map((group) => {
+              const fromLabel = formatMonthDayClock(new Date(group.fromUtc), serverTimeZone);
+              const toLabel = formatMonthDayClock(new Date(group.toUtc), serverTimeZone);
+              const span = group.count > 1 && fromLabel !== toLabel ? `${fromLabel}–${toLabel}` : fromLabel;
+              return (
+                <div key={group.name} className="trends-event">
+                  <span className="mk" style={{ background: /crit/i.test(group.severity) ? "#FF453A" : "#F59F00" }} />
+                  <div>
+                    <div className="t">
+                      {group.name}
+                      {group.count > 1 ? ` ×${group.count}` : ""}
+                    </div>
+                    <div className="d num">{span}</div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </section>
           <section className="card trends-panel trends-compare">
             <h3>Compared with previous period</h3>

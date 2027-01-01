@@ -76,7 +76,7 @@ export const Sidebar: React.FC = () => {
       <div className="brand-block">
         <img
           className="brand-mark-img"
-          src="./brand/hydrotronics-mark.svg"
+          src="./brand/hydrotronics-lockup-horizontal-dark.svg"
           alt="Hydrotronics"
           role="img"
           aria-label="Hydrotronics"

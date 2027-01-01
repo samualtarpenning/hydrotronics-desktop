@@ -1,8 +1,23 @@
 import React, { useEffect, useRef } from "react";
 import { AlertDto, ActuatorRunDto } from "../types/api";
-import { SeriesPoint, TREND_METRICS, TrendMetricId, nearestPoint } from "../utils/trends";
+import {
+  SeriesPoint,
+  TREND_METRICS,
+  TrendMetricId,
+  assignTrendAxes,
+  nearestPoint,
+} from "../utils/trends";
 import { formatClock, formatMonthDayShort } from "../utils/format";
 import { downsampleMinMax, sizeCanvas } from "../utils/downsample";
+import {
+  alertMarkerColor,
+  clusterAlertsByBuckets,
+  clusterAtTime,
+  criticalGuideClusters,
+  groupAlertNames,
+} from "../utils/trendAlarms";
+import { buildRelayTimeline, lightsOffBands, relayIsOnAt } from "../utils/relayTimeline";
+import { relayDisplayName } from "../utils/actuators";
 
 const LANE_COLORS: Record<string, string> = {
   lights: "#FFD60A",
@@ -24,34 +39,46 @@ export interface RelayLane {
   runs: ActuatorRunDto[];
 }
 
+interface ChartLayout {
+  left: number;
+  right: number;
+  plotW: number;
+}
+
 function xFor(t: number, from: number, to: number, left: number, width: number): number {
   if (to <= from) return left;
   return left + ((t - from) / (to - from)) * width;
 }
 
-function lightsOffBands(runs: ActuatorRunDto[], from: number, to: number): Array<{ from: number; to: number }> {
-  const on = runs
-    .map((run) => ({
-      from: Date.parse(run.onFromUtc),
-      to: Date.parse(run.toUtc),
-    }))
-    .filter((run) => Number.isFinite(run.from) && Number.isFinite(run.to) && run.to > run.from)
-    .sort((a, b) => a.from - b.from);
-  if (on.length === 0) return [];
-  const bands: Array<{ from: number; to: number }> = [];
-  let cursor = from;
-  for (const run of on) {
-    const start = Math.max(from, run.from);
-    const end = Math.min(to, run.to);
-    if (start > cursor) bands.push({ from: cursor, to: start });
-    cursor = Math.max(cursor, end);
-  }
-  if (cursor < to) bands.push({ from: cursor, to });
-  return bands;
-}
-
 function yMapper(lo: number, hi: number, top: number, height: number) {
   return (v: number) => top + height * (1 - (v - lo) / (hi - lo || 1));
+}
+
+function axisTicks(id: TrendMetricId): number[] {
+  const meta = TREND_METRICS[id];
+  if (id === "humidity") return [10, 20, 30, 40, 50, 60, 70, 80, 90];
+  if (id === "airTemp") return [55, 60, 65, 70, 75, 80, 85, 90];
+  if (id === "vpd") return [0, 0.4, 0.8, 1.2, 1.6, 2.0, 2.4];
+  const ticks: number[] = [];
+  const steps = 4;
+  for (let i = 0; i <= steps; i++) {
+    ticks.push(meta.minY + ((meta.maxY - meta.minY) * i) / steps);
+  }
+  return ticks;
+}
+
+function tickLabel(id: TrendMetricId, value: number): string {
+  if (id === "airTemp") return `${value}°`;
+  if (id === "vpd" || id === "ph") return value.toFixed(1);
+  return String(Math.round(value));
+}
+
+function axisTitle(id: TrendMetricId): string {
+  const meta = TREND_METRICS[id];
+  if (id === "airTemp") return "Air temp °F";
+  if (id === "humidity") return "Humidity %";
+  if (id === "vpd") return "VPD kPa";
+  return `${meta.label} ${meta.unit}`;
 }
 
 function strokeSeries(
@@ -85,6 +112,28 @@ function strokeSeries(
   ctx.setLineDash([]);
 }
 
+function hatchRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  ctx.strokeStyle = "rgba(154,166,181,0.45)";
+  ctx.lineWidth = 1;
+  for (let px = x - h; px < x + w + h; px += 6) {
+    ctx.beginPath();
+    ctx.moveTo(px, y + h);
+    ctx.lineTo(px + h, y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 export const TrendsChart: React.FC<{
   from: Date;
   to: Date;
@@ -94,12 +143,13 @@ export const TrendsChart: React.FC<{
   lanes: RelayLane[];
   compare: boolean;
   timeZone?: string;
-}> = ({ from, to, series, humidityBand, alerts, lanes, compare, timeZone }) => {
+  resolution?: "raw" | "hourly" | "daily";
+}> = ({ from, to, series, humidityBand, alerts, lanes, compare, timeZone, resolution = "hourly" }) => {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hoverRef = useRef<number | null>(null);
   const frameRef = useRef(0);
-  const drawRef = useRef<() => void>(() => undefined);
+  const layoutRef = useRef<ChartLayout>({ left: 78, right: 128, plotW: 10 });
 
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -115,8 +165,12 @@ export const TrendsChart: React.FC<{
       const fromMs = from.getTime();
       const toMs = to.getTime();
       const ui = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--s")) || 1;
+      const axes = assignTrendAxes(series.map((item) => item.id));
+      const leftAxis = axes.find((axis) => axis.side === "left");
+      const rightAxis = axes.find((axis) => axis.side === "right");
+      const farAxis = axes.find((axis) => axis.side === "far");
       const L = 78 * ui;
-      const R = 128 * ui;
+      const R = farAxis ? 128 * ui : rightAxis ? 72 * ui : 28 * ui;
       const T = 16 * ui;
       const laneStep = 26 * ui;
       const laneH = 18 * ui;
@@ -126,8 +180,9 @@ export const TrendsChart: React.FC<{
       const plotW = Math.max(10, cssW - L - R);
       const plotH = Math.max(10, laneTop - T - 12 * ui);
       const lanesBottom = laneTop + Math.max(lanes.length, 1) * laneStep - 6 * ui + laneH;
+      layoutRef.current = { left: L, right: R, plotW };
 
-      const yMaps = {
+      const yMaps: Record<TrendMetricId, (v: number) => number> = {
         humidity: yMapper(TREND_METRICS.humidity.minY, TREND_METRICS.humidity.maxY, T, plotH),
         airTemp: yMapper(TREND_METRICS.airTemp.minY, TREND_METRICS.airTemp.maxY, T, plotH),
         vpd: yMapper(TREND_METRICS.vpd.minY, TREND_METRICS.vpd.maxY, T, plotH),
@@ -139,9 +194,15 @@ export const TrendsChart: React.FC<{
       const font = (weight: number, px: number) => `${weight} ${px * ui}px Inter, sans-serif`;
       ctx.font = font(600, 12);
 
-      const lights = lanes.find((lane) => lane.kind === "lights" || /light/i.test(lane.name));
-      const offBands = lights ? lightsOffBands(lights.runs, fromMs, toMs) : [];
-      ctx.fillStyle = "rgba(120,140,180,0.05)";
+      const timelines = lanes.map((lane) => ({
+        lane,
+        timeline: buildRelayTimeline(lane.runs, fromMs, toMs),
+      }));
+      const lights = timelines.find(
+        (item) => item.lane.kind === "lights" || /light/i.test(item.lane.name) || /light/i.test(item.lane.id)
+      );
+      const offBands = lights ? lightsOffBands(lights.timeline, fromMs, toMs) : [];
+      ctx.fillStyle = "rgba(120,140,180,0.16)";
       for (const band of offBands) {
         const x0 = xFor(band.from, fromMs, toMs, L, plotW);
         const x1 = xFor(band.to, fromMs, toMs, L, plotW);
@@ -168,49 +229,49 @@ export const TrendsChart: React.FC<{
         ctx.fillText(`Humidity target ${humidityBand.low}–${humidityBand.high} %`, L + 8, yHigh + 15);
       }
 
-      ctx.font = font(600, 12);
-      for (const v of [10, 20, 30, 40, 50, 60, 70, 80, 90]) {
-        const y = yMaps.humidity(v);
-        ctx.strokeStyle = "#1C2430";
-        ctx.beginPath();
-        ctx.moveTo(L, y);
-        ctx.lineTo(L + plotW, y);
-        ctx.stroke();
-        ctx.fillStyle = "#5AC8FA";
-        ctx.textAlign = "right";
-        ctx.fillText(String(v), L - 9, y + 4);
-      }
-      ctx.save();
-      ctx.translate(15, T + plotH / 2);
-      ctx.rotate(-Math.PI / 2);
-      ctx.fillStyle = "#5AC8FA";
-      ctx.textAlign = "center";
-      ctx.fillText("Humidity %", 0, 0);
-      ctx.restore();
+      const drawAxis = (id: TrendMetricId, side: "left" | "right" | "far") => {
+        const meta = TREND_METRICS[id];
+        const ticks = axisTicks(id);
+        ctx.font = font(600, 12);
+        ctx.fillStyle = meta.color;
+        if (side === "left") {
+          for (const v of ticks) {
+            const y = yMaps[id](v);
+            ctx.strokeStyle = "#1C2430";
+            ctx.beginPath();
+            ctx.moveTo(L, y);
+            ctx.lineTo(L + plotW, y);
+            ctx.stroke();
+            ctx.fillStyle = meta.color;
+            ctx.textAlign = "right";
+            ctx.fillText(tickLabel(id, v), L - 9, y + 4);
+          }
+          ctx.save();
+          ctx.translate(15, T + plotH / 2);
+          ctx.rotate(-Math.PI / 2);
+          ctx.fillStyle = meta.color;
+          ctx.textAlign = "center";
+          ctx.fillText(axisTitle(id), 0, 0);
+          ctx.restore();
+          return;
+        }
+        const labelX = side === "right" ? L + plotW + 9 : L + plotW + 60;
+        const titleX = side === "right" ? L + plotW + (farAxis ? 50 : 48) : L + plotW + 102;
+        ctx.textAlign = "left";
+        for (const v of ticks) {
+          ctx.fillText(tickLabel(id, v), labelX, yMaps[id](v) + 4);
+        }
+        ctx.save();
+        ctx.translate(titleX, T + plotH / 2);
+        ctx.rotate(-Math.PI / 2);
+        ctx.textAlign = "center";
+        ctx.fillText(axisTitle(id), 0, 0);
+        ctx.restore();
+      };
 
-      ctx.textAlign = "left";
-      ctx.fillStyle = "#FF9F0A";
-      for (const v of [55, 60, 65, 70, 75, 80, 85, 90]) {
-        ctx.fillText(`${v}°`, L + plotW + 9, yMaps.airTemp(v) + 4);
-      }
-      ctx.save();
-      ctx.translate(L + plotW + 50, T + plotH / 2);
-      ctx.rotate(-Math.PI / 2);
-      ctx.textAlign = "center";
-      ctx.fillText("Air temp °F", 0, 0);
-      ctx.restore();
-
-      ctx.fillStyle = "#BF5AF2";
-      ctx.textAlign = "left";
-      for (const v of [0, 0.4, 0.8, 1.2, 1.6, 2.0, 2.4]) {
-        ctx.fillText(v.toFixed(1), L + plotW + 60, yMaps.vpd(v) + 4);
-      }
-      ctx.save();
-      ctx.translate(L + plotW + 102, T + plotH / 2);
-      ctx.rotate(-Math.PI / 2);
-      ctx.textAlign = "center";
-      ctx.fillText("VPD kPa", 0, 0);
-      ctx.restore();
+      if (leftAxis) drawAxis(leftAxis.id, "left");
+      if (rightAxis) drawAxis(rightAxis.id, "right");
+      if (farAxis) drawAxis(farAxis.id, "far");
 
       for (const s of series) {
         const meta = TREND_METRICS[s.id];
@@ -224,52 +285,82 @@ export const TrendsChart: React.FC<{
         strokeSeries(ctx, s.points, fromMs, toMs, L, plotW, yFor, meta.color, s.id === "humidity" ? 2.6 : 2.2, false);
       }
 
-      for (const alert of alerts) {
-        const t = Date.parse(alert.createdAtUtc);
-        if (Number.isNaN(t) || t < fromMs || t > toMs) continue;
-        const x = xFor(t, fromMs, toMs, L, plotW);
-        const color = /crit/i.test(alert.severity) ? "#FF453A" : "#F59F00";
+      const bucketMs = resolution === "raw" ? 5 * 60_000 : resolution === "daily" ? 24 * 3_600_000 : 3_600_000;
+      const bucketCount = Math.max(1, Math.min(Math.floor(plotW), Math.ceil((toMs - fromMs) / bucketMs)));
+      const clusters = clusterAlertsByBuckets(alerts, fromMs, toMs, bucketCount);
+      const hover = hoverRef.current;
+      const hoverCluster =
+        hover == null ? null : clusterAtTime(clusters, hover, fromMs, toMs, bucketCount);
+      const guides = criticalGuideClusters(clusters, 10);
+      const guideBuckets = new Set(guides.map((cluster) => cluster.bucket));
+      if (hoverCluster) guideBuckets.add(hoverCluster.bucket);
+
+      let lastBadgeRight = -Infinity;
+      for (const cluster of clusters) {
+        const x = xFor(cluster.t, fromMs, toMs, L, plotW);
+        const color = alertMarkerColor(cluster.severity);
+        if (guideBuckets.has(cluster.bucket)) {
+          ctx.strokeStyle = color;
+          ctx.globalAlpha = 0.35;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x, T + 12 * ui);
+          ctx.lineTo(x, lanesBottom);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
         ctx.strokeStyle = color;
-        ctx.globalAlpha = 0.4;
-        ctx.setLineDash([3, 4]);
-        ctx.beginPath();
-        ctx.moveTo(x, T + 14);
-        ctx.lineTo(x, lanesBottom);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.moveTo(x, T + 1);
-        ctx.lineTo(x + 6, T + 7);
-        ctx.lineTo(x, T + 13);
-        ctx.lineTo(x - 6, T + 7);
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = "#0B0F14";
         ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(x, T);
+        ctx.lineTo(x, T + 8 * ui);
         ctx.stroke();
+        if (cluster.count > 1) {
+          const label = cluster.count > 99 ? "99+" : String(cluster.count);
+          ctx.font = font(700, 9);
+          const badgeW = Math.max(12 * ui, ctx.measureText(label).width + 6 * ui);
+          const badgeH = 11 * ui;
+          const badgeX = Math.min(L + plotW - badgeW, Math.max(L, x - badgeW / 2));
+          if (badgeX >= lastBadgeRight + 2 * ui) {
+            ctx.fillStyle = color;
+            roundRect(ctx, badgeX, T + 9 * ui, badgeW, badgeH, 3);
+            ctx.fill();
+            ctx.fillStyle = "#0B0F14";
+            ctx.textAlign = "center";
+            ctx.fillText(label, badgeX + badgeW / 2, T + 17.5 * ui);
+            lastBadgeRight = badgeX + badgeW;
+          }
+        }
       }
 
-      lanes.forEach((lane, k) => {
+      timelines.forEach(({ lane, timeline }, k) => {
         const y = laneTop + k * laneStep;
         const color = LANE_COLORS[lane.kind] ?? "#9BA6B5";
+        const label = relayDisplayName(lane.kind, lane.id, lane.name);
         ctx.fillStyle = "#9BA6B5";
         ctx.font = font(600, 11.5);
         ctx.textAlign = "right";
-        ctx.fillText(lane.name, L - 9, y + 14);
+        ctx.fillText(label, L - 9, y + 14);
         ctx.fillStyle = "#0E131A";
         ctx.strokeStyle = "#1F2630";
         ctx.lineWidth = 1;
         roundRect(ctx, L, y, plotW, laneH, 4);
         ctx.fill();
         ctx.stroke();
-        for (const run of lane.runs) {
-          const start = Math.max(fromMs, Date.parse(run.onFromUtc));
-          const end = Math.min(toMs, Date.parse(run.toUtc));
-          if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
-          const x0 = xFor(start, fromMs, toMs, L, plotW);
-          const x1 = xFor(end, fromMs, toMs, L, plotW);
+        for (const span of timeline.unknown) {
+          const x0 = xFor(span.from, fromMs, toMs, L, plotW);
+          const x1 = xFor(span.to, fromMs, toMs, L, plotW);
+          hatchRect(ctx, x0, y + 1, Math.max(2, x1 - x0), laneH - 2);
+        }
+        if (timeline.unknown.length > 0 && timeline.on.length === 0 && !timeline.knownAtStart) {
+          ctx.fillStyle = "#7A8596";
+          ctx.font = font(600, 10);
+          ctx.textAlign = "left";
+          ctx.fillText("No history", L + 8, y + 13);
+        }
+        for (const span of timeline.on) {
+          const x0 = xFor(span.from, fromMs, toMs, L, plotW);
+          const x1 = xFor(span.to, fromMs, toMs, L, plotW);
           ctx.globalAlpha = lane.kind === "pump" ? 0.95 : 0.55;
           ctx.fillStyle = color;
           roundRect(ctx, x0, y + 3, Math.max(2, x1 - x0), laneH - 6, 3);
@@ -291,7 +382,6 @@ export const TrendsChart: React.FC<{
         ctx.fillText(label, xFor(t, fromMs, toMs, L, plotW), cssH - 6 * ui);
       }
 
-      const hover = hoverRef.current;
       if (hover != null) {
         const hoverX = xFor(hover, fromMs, toMs, L, plotW);
         ctx.strokeStyle = "rgba(230,236,243,0.6)";
@@ -321,18 +411,18 @@ export const TrendsChart: React.FC<{
             value: point ? `${point.value.toFixed(meta.digits)} ${meta.unit}` : "—",
           };
         });
-        const relayLine = lanes
-          .map((lane) => {
-            const on = lane.runs.some((run) => {
-              const start = Date.parse(run.onFromUtc);
-              const end = Date.parse(run.toUtc);
-              return hover >= start && hover <= end;
-            });
-            return `${lane.name} ${on ? "ON" : "OFF"}`;
+        const alarmRows = hoverCluster ? groupAlertNames(hoverCluster.alerts).slice(0, 4) : [];
+        const relayLine = timelines
+          .map(({ lane, timeline }) => {
+            const state = relayIsOnAt(timeline, hover);
+            const label = relayDisplayName(lane.kind, lane.id, lane.name);
+            if (state == null) return `${label} No history`;
+            return `${label} ${state ? "ON" : "OFF"}`;
           })
           .join(" · ");
-        const boxW = 250 * ui;
-        const boxH = (36 + rows.length * 20 + (relayLine ? 28 : 8)) * ui;
+        const boxW = 270 * ui;
+        const boxH =
+          (36 + rows.length * 20 + (alarmRows.length ? 8 + alarmRows.length * 16 : 0) + (relayLine ? 28 : 8)) * ui;
         let boxX = hoverX - boxW - 16 * ui;
         if (boxX < L) boxX = hoverX + 16 * ui;
         const boxY = T + 24 * ui;
@@ -361,6 +451,14 @@ export const TrendsChart: React.FC<{
           ctx.fillText(row.value, boxX + boxW - 14 * ui, y);
           ctx.textAlign = "left";
         });
+        alarmRows.forEach((row, i) => {
+          const y = boxY + (44 + rows.length * 20 + 14 + i * 16) * ui;
+          ctx.fillStyle = alertMarkerColor(row.severity);
+          ctx.font = font(600, 11.5);
+          ctx.textAlign = "left";
+          const text = row.count > 1 ? `${row.name} ×${row.count}` : row.name;
+          ctx.fillText(text, boxX + 14 * ui, y);
+        });
         if (relayLine) {
           ctx.strokeStyle = "#1F2630";
           ctx.beginPath();
@@ -369,12 +467,12 @@ export const TrendsChart: React.FC<{
           ctx.stroke();
           ctx.fillStyle = "#9BA6B5";
           ctx.font = font(500, 11.5);
+          ctx.textAlign = "left";
           ctx.fillText(relayLine, boxX + 14 * ui, boxY + boxH - 8 * ui);
         }
       }
     };
 
-    drawRef.current = draw;
     const schedule = () => {
       cancelAnimationFrame(frameRef.current);
       frameRef.current = requestAnimationFrame(draw);
@@ -386,14 +484,11 @@ export const TrendsChart: React.FC<{
     const onMove = (event: MouseEvent) => {
       const rect = wrap.getBoundingClientRect();
       const cssW = wrap.clientWidth;
-      const ui = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--s")) || 1;
-      const L = 78 * ui;
-      const R = 128 * ui;
-      const plotW = Math.max(10, cssW - L - R);
+      const { left, plotW } = layoutRef.current;
       const ratio = (event.clientX - rect.left) / rect.width;
       const x = ratio * cssW;
-      const clamped = Math.max(L, Math.min(L + plotW, x));
-      hoverRef.current = from.getTime() + ((clamped - L) / plotW) * (to.getTime() - from.getTime());
+      const clamped = Math.max(left, Math.min(left + plotW, x));
+      hoverRef.current = from.getTime() + ((clamped - left) / plotW) * (to.getTime() - from.getTime());
       schedule();
     };
     const onLeave = () => {
@@ -408,7 +503,7 @@ export const TrendsChart: React.FC<{
       wrap.removeEventListener("mouseleave", onLeave);
       cancelAnimationFrame(frameRef.current);
     };
-  }, [from, to, series, humidityBand, alerts, lanes, compare, timeZone]);
+  }, [from, to, series, humidityBand, alerts, lanes, compare, timeZone, resolution]);
 
   return (
     <div className="trends-plot" ref={wrapRef}>

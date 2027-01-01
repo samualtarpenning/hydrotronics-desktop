@@ -238,7 +238,7 @@ export class HydrotronicsApiClient {
     return this.request<unknown>(
       "GET",
       `/api/actuators/${encodeURIComponent(actuatorId)}/history?${qs.toString()}`
-    ).then(normalizeActuatorRuns);
+    ).then((payload) => normalizeActuatorRuns(payload, to.toISOString()));
   }
 
   getActuators(): Promise<ActuatorDto[]> {
@@ -274,11 +274,26 @@ export class HydrotronicsApiClient {
     ).then((body) => normalizeActuator(body) ?? (body as ActuatorDto));
   }
 
-  getAlerts(activeOnly = false): Promise<AlertDto[]> {
-    return this.request<unknown>(
-      "GET",
-      `/api/alerts?activeOnly=${activeOnly ? "true" : "false"}`
-    ).then(normalizeAlerts);
+  async getAlerts(activeOnly = false): Promise<AlertDto[]> {
+    const pageSize = 500;
+    const seen = new Set<string>();
+    const all: AlertDto[] = [];
+    for (let page = 1; page <= 20; page++) {
+      const payload = await this.request<unknown>(
+        "GET",
+        `/api/alerts?activeOnly=${activeOnly ? "true" : "false"}&page=${page}&pageSize=${pageSize}`
+      );
+      const batch = normalizeAlerts(payload);
+      let added = 0;
+      for (const alert of batch) {
+        if (seen.has(alert.id)) continue;
+        seen.add(alert.id);
+        all.push(alert);
+        added += 1;
+      }
+      if (batch.length < pageSize || added === 0) break;
+    }
+    return all;
   }
 
   acknowledgeAlert(id: string): Promise<void> {

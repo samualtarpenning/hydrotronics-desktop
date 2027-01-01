@@ -16,16 +16,17 @@
 
 .brand-block {
   height: calc(76px * var(--s));
-  padding: 0 calc(16px * var(--s));
-  justify-content: center;
+  padding: 0 calc(20px * var(--s));
+  justify-content: flex-start;
   gap: 0;
+  overflow: hidden;
 }
 
 .brand-mark-img {
-  height: calc(36px * var(--s));
-  width: auto;
-  max-width: calc(100% - 24px * var(--s));
   display: block;
+  width: calc(100%);
+  max-width: calc(232px * var(--s) - 40px * var(--s));
+  height: auto;
   object-fit: contain;
   flex: none;
 }
@@ -672,6 +673,7 @@
 }
 .trends-panel {
   padding: calc(12px * var(--s)) calc(16px * var(--s));
+  overflow: auto;
 }
 .trends-panel h3 {
   font-size: calc(15.5px * var(--s));
