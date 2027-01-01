@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hydrotronics</title>
+    <style>
+      :root { --s: 1; }
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body { width: 100%; height: 100%; background: #07090d; overflow: hidden; color: #f5f7fa;
+        font-family: Inter, "Segoe UI", sans-serif; }
+      .hydro-splash { position: fixed; inset: 0; background: #07090d; }
+      .hydro-splash-halo {
+        position: absolute; left: 50%; top: 41.85%;
+        width: calc(299px * var(--s)); height: calc(299px * var(--s));
+        transform: translate(-50%, -50%); border-radius: 50%;
+        background: radial-gradient(circle, rgba(46,139,255,.20) 0%, rgba(38,208,181,.10) 32%, rgba(38,208,181,0) 66%);
+        animation: splash-halo 3.2s ease-in-out infinite;
+      }
+      @keyframes splash-halo { 0%,100% { opacity: .55; } 50% { opacity: .8; } }
+      .hydro-splash-ring {
+        position: absolute; left: 50%; top: 41.85%;
+        width: calc(290px * var(--s)); height: calc(290px * var(--s));
+        transform: translate(-50%, -50%);
+      }
+      .hydro-splash-ring svg { width: 100%; height: 100%; }
+      .hydro-splash-ring .trk { fill: none; stroke: rgba(255,255,255,.07); stroke-width: 5; }
+      .hydro-splash-ring .arc { transform-box: view-box; transform-origin: 50% 50%; animation: spin 2s linear infinite; }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      .hydro-splash-drop {
+        position: absolute; left: 50%; top: 41.85%;
+        width: calc(125px * var(--s)); height: calc(125px * var(--s));
+        transform: translate(-50%, -50%); overflow: hidden;
+      }
+      .hydro-splash-drop .gh, .hydro-splash-drop .lq { position: absolute; inset: 0; }
+      .hydro-splash-drop .gh { opacity: .9; }
+      .hydro-splash-drop svg { display: block; width: 100%; height: 100%; }
+      .hydro-splash-drop .lq { animation: splash-bob 4s ease-in-out infinite; }
+      @keyframes splash-bob { 0%,100% { transform: translateY(35%); } 50% { transform: translateY(41%); } }
+      .hydro-splash-wm {
+        position: absolute; left: 50%; top: 64.81%;
+        width: calc(249px * var(--s)); transform: translateX(-50%);
+      }
+      .hydro-splash-status {
+        position: absolute; left: 0; right: 0; top: 71.3%;
+        text-align: center; color: #9BA6B5; font-size: calc(19px * var(--s)); font-weight: 500;
+        display: flex; align-items: center; justify-content: center;
+      }
+      .dots { display: inline-flex; width: 1.4em; }
+      .dots i { animation: dot 1.4s ease-in-out infinite; opacity: .2; font-style: normal; }
+      .dots i:nth-child(2) { animation-delay: .18s; }
+      .dots i:nth-child(3) { animation-delay: .36s; }
+      @keyframes dot { 0%,60%,100% { opacity: .2; } 30% { opacity: 1; } }
+      .hydro-splash-ver {
+        position: absolute; left: 0; right: 0; top: 94.63%;
+        text-align: center; color: #5C6776; font-size: calc(12px * var(--s)); font-weight: 500;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .hydro-splash-ring .arc, .hydro-splash-drop .lq, .hydro-splash-halo, .dots i { animation: none; }
+        .hydro-splash-drop .lq { transform: translateY(50%); }
+        .dots i { opacity: .6; }
+        .hydro-splash-halo { opacity: .65; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="hydro-splash" role="status" aria-live="polite">
+      <div class="hydro-splash-halo"></div>
+      <div class="hydro-splash-ring">
+        <svg viewBox="0 0 408 408" aria-hidden="true">
+          <defs>
+            <linearGradient id="splash-arc" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#2E8BFF" />
+              <stop offset="1" stop-color="#26D0B5" />
+            </linearGradient>
+          </defs>
+          <circle class="trk" cx="204" cy="204" r="184" />
+          <g class="arc">
+            <circle cx="204" cy="204" r="184" fill="none" stroke="url(#splash-arc)" stroke-width="5" stroke-linecap="round"
+              stroke-dasharray="312.4 1157.2" transform="rotate(-90 204 204)" />
+          </g>
+        </svg>
+      </div>
+      <div class="hydro-splash-drop">
+        <div class="gh">
+          <svg viewBox="0 0 64 64"><defs><mask id="gh" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64"><rect width="64" height="64" fill="#000"/><path d="M32 4 C32.00 17.31 42.25 15.26 50.01 28.20 A21 21 0 1 1 13.99 28.20 C21.75 15.26 32.00 17.31 32 4 Z" fill="#fff"/><path d="M46.25 26.91 L43.45 22.76 L17.75 40.09 L20.55 44.24 Z" fill="#000"/></mask></defs><rect width="64" height="64" fill="#1B2A3D" mask="url(#gh)"/></svg>
+        </div>
+        <div class="lq">
+          <svg viewBox="0 0 64 64"><defs><mask id="lq" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64"><rect width="64" height="64" fill="#000"/><path d="M32 4 C32.00 17.31 42.25 15.26 50.01 28.20 A21 21 0 1 1 13.99 28.20 C21.75 15.26 32.00 17.31 32 4 Z" fill="#fff"/><path d="M46.25 26.91 L43.45 22.76 L17.75 40.09 L20.55 44.24 Z" fill="#000"/></mask><linearGradient id="lqg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2E8BFF"/><stop offset="1" stop-color="#26D0B5"/></linearGradient></defs><rect width="64" height="64" fill="url(#lqg)" mask="url(#lq)"/></svg>
+        </div>
+      </div>
+      <img class="hydro-splash-wm" src="./brand/hydrotronics-wordmark.svg" alt="" />
+      <div class="hydro-splash-status">Connecting to garden controller<span class="dots"><i>.</i><i>.</i><i>.</i></span></div>
+      <div class="hydro-splash-ver" id="ver">Hydrotronics · v1.1.0</div>
+    </div>
+    <script>
+      function scale() {
+        var w = window.innerWidth, h = window.innerHeight;
+        var raw = Math.min(w / 1366, h / 768);
+        var s = Math.min(1.5, Math.max(1, raw));
+        document.documentElement.style.setProperty("--s", String(s));
+      }
+      scale();
+      window.addEventListener("resize", scale);
+      var params = new URLSearchParams(location.search);
+      var version = params.get("v");
+      if (version) document.getElementById("ver").textContent = "Hydrotronics · v" + version.replace(/^v/i, "");
+    </script>
+  </body>
+</html>

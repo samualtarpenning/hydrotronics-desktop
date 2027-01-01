@@ -23,6 +23,9 @@ import {
 } from "../utils/trends";
 import { isPhFault } from "../utils/homeMetrics";
 import { isLightsKind, relayDisplayName } from "../utils/actuators";
+import { LoadingBoundary } from "../components/loaders/LoadingBoundary";
+import { TrendsSkeleton } from "../components/loaders/Skeleton";
+import { BusyButton } from "../components/loaders/BusyButton";
 import { groupRepeatedAlerts } from "../utils/trendAlarms";
 import { actuatorHistoryLookbackStart } from "../utils/relayTimeline";
 import { DEMO_LIVE7D_HISTORY, DEMO_LIVE7D_RUNS } from "../utils/demoData";
@@ -53,6 +56,9 @@ export const TrendsScreen: React.FC = () => {
   const [prevHistory, setPrevHistory] = useState<Partial<Record<TrendMetricId, HistoryPointDto[]>>>({});
   const [runs, setRuns] = useState<Record<string, ActuatorRunDto[]>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(!demoMode);
+  const [exporting, setExporting] = useState(false);
+  const [exported, setExported] = useState(false);
 
   const timeWindow = useMemo(() => {
     const from = customFrom ? parseDateTimeLocalInput(customFrom, serverTimeZone) : null;
@@ -108,6 +114,7 @@ export const TrendsScreen: React.FC = () => {
     }
 
     let cancelled = false;
+    setLoading(true);
     const bucket = RESOLUTION_BUCKET[resolution];
     const metrics: TrendMetricId[] = ["humidity", "airTemp", "vpd", "ph", "airQuality"];
     const prev = previousWindow(timeWindow.from, timeWindow.to);
@@ -169,6 +176,9 @@ export const TrendsScreen: React.FC = () => {
       })
       .catch(() => {
         if (!cancelled) setLoadError("History is not available right now.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
 
     return () => {
@@ -225,18 +235,34 @@ export const TrendsScreen: React.FC = () => {
   };
 
   const exportCsv = () => {
-    const columns = (["humidity", "airTemp", "vpd", "ph", "airQuality"] as TrendMetricId[])
-      .filter((id) => selected.includes(id) || id === "ph")
-      .map((id) => ({
-        label: TREND_METRICS[id].label,
-        unit: TREND_METRICS[id].unit,
-        series: seriesFromHistory(history[id] ?? [], TREND_METRICS[id].temperature),
-      }));
-    downloadCsv(`hydrotronics-trends-${range}.csv`, buildTrendsCsv(columns, serverTimeZone));
+    if (exporting) return;
+    setExporting(true);
+    setExported(false);
+    window.setTimeout(() => {
+      const columns = (["humidity", "airTemp", "vpd", "ph", "airQuality"] as TrendMetricId[])
+        .filter((id) => selected.includes(id) || id === "ph")
+        .map((id) => ({
+          label: TREND_METRICS[id].label,
+          unit: TREND_METRICS[id].unit,
+          series: seriesFromHistory(history[id] ?? [], TREND_METRICS[id].temperature),
+        }));
+      downloadCsv(`hydrotronics-trends-${range}.csv`, buildTrendsCsv(columns, serverTimeZone));
+      setExporting(false);
+      setExported(true);
+      window.setTimeout(() => setExported(false), 1500);
+    }, 350);
   };
 
   const compareLabel =
     range === "1h" ? "Compare previous 1 h" : range === "7d" ? "Compare previous 7 d" : range === "30d" ? "Compare previous 30 d" : range === "custom" ? "Compare previous period" : "Compare previous 24 h";
+
+  if (loading) {
+    return (
+      <LoadingBoundary state="loading" skeleton={<TrendsSkeleton />} label="Loading trends…" overlay={false}>
+        {null}
+      </LoadingBoundary>
+    );
+  }
 
   return (
     <div className="trends-page">
@@ -271,9 +297,17 @@ export const TrendsScreen: React.FC = () => {
         <button type="button" className={`trends-btn${compare ? " on" : ""}`} onClick={() => setCompare((v) => !v)}>
           {compareLabel}
         </button>
-        <button type="button" className="trends-btn" onClick={exportCsv}>
+        <BusyButton
+          type="button"
+          className="trends-btn"
+          busy={exporting}
+          busyLabel="Exporting CSV…"
+          saved={exported}
+          savedLabel="Exported"
+          onClick={exportCsv}
+        >
           Export CSV
-        </button>
+        </BusyButton>
       </div>
 
       {range === "custom" && (

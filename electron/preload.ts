@@ -31,6 +31,9 @@ contextBridge.exposeInMainWorld("hydrotronics", {
   },
 
   getAppVersion: (): Promise<string> => ipcRenderer.invoke("hydrotronics:get-app-version"),
+  splashPainted: (): void => {
+    ipcRenderer.send("hydrotronics:splash-painted");
+  },
   getDesktopUpdateStatus: () => ipcRenderer.invoke("hydrotronics:desktop-update-status"),
   checkDesktopUpdate: () => ipcRenderer.invoke("hydrotronics:desktop-update-check"),
   downloadDesktopUpdate: () => ipcRenderer.invoke("hydrotronics:desktop-update-download"),

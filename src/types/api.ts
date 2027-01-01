@@ -638,6 +638,7 @@ declare global {
       ) => Promise<{ saved: boolean; filePath?: string; error?: string }>;
       onExportProgress: (callback: (percent: number) => void) => () => void;
       getAppVersion?: () => Promise<string>;
+      splashPainted?: () => void;
       checkDesktopUpdate?: () => Promise<DesktopUpdateStatus>;
       downloadDesktopUpdate?: () => Promise<DesktopUpdateStatus>;
       installDesktopUpdate?: () => Promise<void>;

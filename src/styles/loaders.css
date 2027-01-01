@@ -1,0 +1,539 @@
+/* Hydrotronics branded loaders. Motion uses transform and opacity only. */
+
+.hl {
+  position: relative;
+  display: inline-block;
+  flex: none;
+}
+.hl svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.hl .trk {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.08);
+}
+.hl .arc {
+  transform-box: view-box;
+  transform-origin: 50% 50%;
+  animation: hl-spin 1.1s linear infinite;
+}
+.hl.spin .trk {
+  stroke: rgba(255, 255, 255, 0.08);
+}
+.hl.spin.tone-white .trk {
+  stroke: rgba(255, 255, 255, 0.28);
+}
+.hl .drp {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  overflow: hidden;
+}
+.hl .drp svg,
+.hydro-splash-drop svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.hl .gh,
+.hydro-splash-drop .gh {
+  position: absolute;
+  inset: 0;
+  opacity: 0.9;
+}
+.hl .lq,
+.hydro-splash-drop .lq {
+  position: absolute;
+  inset: 0;
+}
+.hl .lq {
+  animation: hl-fill 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+@keyframes hl-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes hl-fill {
+  0% {
+    transform: translateY(86%);
+  }
+  50% {
+    transform: translateY(14%);
+  }
+  100% {
+    transform: translateY(86%);
+  }
+}
+
+.hl-block,
+.hl-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(18px * var(--s));
+}
+.hl-card {
+  position: absolute;
+  left: 50%;
+  top: 56%;
+  transform: translate(-50%, -50%);
+  gap: calc(16px * var(--s));
+  padding: calc(26px * var(--s)) calc(40px * var(--s)) calc(22px * var(--s));
+  border-radius: calc(18px * var(--s));
+  background: rgba(11, 15, 20, 0.82);
+  border: 1px solid #232b36;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  z-index: 3;
+}
+.hl-label {
+  font-size: calc(16px * var(--s));
+  font-weight: 500;
+  color: #9ba6b5;
+  letter-spacing: 0.2px;
+  display: flex;
+  align-items: center;
+  gap: 0.1em;
+}
+.hl-label .dots,
+.hydro-splash-status .dots {
+  display: inline-flex;
+  width: 1.4em;
+}
+.hl-label .dots i,
+.hydro-splash-status .dots i {
+  animation: hl-dot 1.4s ease-in-out infinite;
+  opacity: 0.2;
+  font-style: normal;
+}
+.hl-label .dots i:nth-child(2),
+.hydro-splash-status .dots i:nth-child(2) {
+  animation-delay: 0.18s;
+}
+.hl-label .dots i:nth-child(3),
+.hydro-splash-status .dots i:nth-child(3) {
+  animation-delay: 0.36s;
+}
+@keyframes hl-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.2;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+
+.sp-inline,
+.busy-btn-label,
+.relay-switching {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(9px * var(--s));
+}
+.busy-btn-label,
+.relay-switching {
+  justify-content: center;
+  white-space: nowrap;
+}
+.relay-switching {
+  color: #9ba6b5;
+  font-size: calc(15px * var(--s));
+  font-weight: 600;
+}
+button.is-busy,
+button.is-saved {
+  pointer-events: none;
+}
+button.is-saved {
+  color: #3ddc84;
+}
+
+.sk {
+  position: relative;
+  overflow: hidden;
+  display: block;
+  background: #1a222d;
+  border-radius: calc(7px * var(--s));
+}
+.sk::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(120, 170, 230, 0.07) 40%,
+    rgba(160, 210, 240, 0.11) 50%,
+    rgba(120, 170, 230, 0.07) 60%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: sk-shimmer 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes sk-shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+.sk.pill {
+  border-radius: 999px;
+}
+.skc {
+  background: linear-gradient(180deg, #141b24, #10161e);
+  border-color: #1f2732;
+  border-top-color: #26303c;
+}
+.sk-page {
+  min-height: 100%;
+}
+.sk-daycells {
+  display: grid;
+  grid-template-columns: repeat(14, 1fr);
+  gap: calc(4px * var(--s));
+  margin-top: calc(10px * var(--s));
+}
+.sk-daycells .sk {
+  height: calc(10px * var(--s));
+  border-radius: calc(3px * var(--s));
+}
+.sk-rpt-row {
+  display: grid;
+  grid-template-columns: calc(40px * var(--s)) 1fr auto;
+  gap: calc(10px * var(--s));
+  align-items: center;
+  padding: calc(10px * var(--s)) 0;
+}
+.sk-sys-device {
+  display: flex;
+  gap: calc(12px * var(--s));
+  align-items: center;
+  margin-top: calc(14px * var(--s));
+}
+
+.lmain {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr calc(350px * var(--s));
+  gap: calc(14px * var(--s));
+  position: relative;
+}
+.lleft {
+  display: flex;
+  flex-direction: column;
+  gap: calc(12px * var(--s));
+  min-height: 0;
+  position: relative;
+}
+.lkpis {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: calc(12px * var(--s));
+  flex: none;
+}
+.lkpi {
+  padding: calc(12px * var(--s)) calc(16px * var(--s));
+  display: flex;
+  flex-direction: column;
+  gap: calc(9px * var(--s));
+  height: calc(104px * var(--s));
+}
+.lchart {
+  flex: 1;
+  min-height: 0;
+  padding: calc(16px * var(--s)) calc(18px * var(--s));
+  display: flex;
+  flex-direction: column;
+  gap: calc(14px * var(--s));
+  position: relative;
+}
+.lchart .hd {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.hm {
+  flex: 1;
+  display: grid;
+  grid-template-columns: calc(44px * var(--s)) 1fr;
+  grid-template-rows: 1fr calc(18px * var(--s));
+  gap: calc(8px * var(--s)) calc(10px * var(--s));
+  min-height: 0;
+}
+.hm .yl {
+  display: grid;
+  grid-template-rows: repeat(7, 1fr);
+  gap: calc(5px * var(--s));
+}
+.hm .yl .sk {
+  height: calc(9px * var(--s));
+  align-self: center;
+}
+.hm .grid {
+  display: grid;
+  grid-template-columns: repeat(24, 1fr);
+  grid-template-rows: repeat(7, 1fr);
+  gap: calc(5px * var(--s));
+}
+.hm .grid .sk {
+  border-radius: calc(4px * var(--s));
+  background: #18212c;
+}
+.hm .xl {
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: calc(10px * var(--s));
+}
+.hm .xl .sk {
+  height: calc(9px * var(--s));
+  width: 60%;
+}
+.ltable {
+  flex: none;
+  padding: calc(14px * var(--s)) calc(18px * var(--s));
+  display: flex;
+  flex-direction: column;
+  gap: calc(12px * var(--s));
+}
+.lrow {
+  display: grid;
+  grid-template-columns: 2fr repeat(6, 1fr);
+  gap: calc(18px * var(--s));
+  align-items: center;
+}
+.lrow .sk {
+  height: calc(11px * var(--s));
+}
+.lrow.h .sk {
+  height: calc(8px * var(--s));
+  background: #161e28;
+}
+.lside {
+  display: flex;
+  flex-direction: column;
+  gap: calc(10px * var(--s));
+}
+.lside .sp {
+  display: flex;
+  flex-direction: column;
+  padding: calc(14px * var(--s));
+}
+.lfield {
+  display: flex;
+  flex-direction: column;
+  gap: calc(7px * var(--s));
+  margin-top: calc(12px * var(--s));
+}
+.lfield .sk.inp {
+  height: calc(34px * var(--s));
+  border-radius: calc(10px * var(--s));
+}
+
+.lb-loading,
+.lb-ready,
+.lb-pending {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.lb-ready {
+  animation: lb-fade 200ms ease;
+}
+@keyframes lb-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.rpt-page > .lb-loading,
+.rpt-page > .lb-ready,
+.rpt-page > .lb-pending {
+  flex: 1;
+}
+
+.hydro-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: #07090d;
+  color: #f5f7fa;
+  overflow: hidden;
+  opacity: 1;
+  transition: opacity 300ms ease;
+}
+.hydro-splash.fading {
+  opacity: 0;
+  pointer-events: none;
+}
+.hydro-splash-halo {
+  position: absolute;
+  left: 50%;
+  top: 41.85%;
+  width: calc(299px * var(--s));
+  height: calc(299px * var(--s));
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(46, 139, 255, 0.2) 0%, rgba(38, 208, 181, 0.1) 32%, rgba(38, 208, 181, 0) 66%);
+  animation: splash-halo 3.2s ease-in-out infinite;
+}
+@keyframes splash-halo {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 0.8;
+  }
+}
+.hydro-splash-ring {
+  position: absolute;
+  left: 50%;
+  top: 41.85%;
+  width: calc(290px * var(--s));
+  height: calc(290px * var(--s));
+  transform: translate(-50%, -50%);
+}
+.hydro-splash-ring svg {
+  width: 100%;
+  height: 100%;
+}
+.hydro-splash-ring .trk {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.07);
+  stroke-width: 5;
+}
+.hydro-splash-ring .arc {
+  transform-box: view-box;
+  transform-origin: 50% 50%;
+  animation: hl-spin 2s linear infinite;
+}
+.hydro-splash-drop {
+  position: absolute;
+  left: 50%;
+  top: 41.85%;
+  width: calc(125px * var(--s));
+  height: calc(125px * var(--s));
+  transform: translate(-50%, -50%);
+  overflow: hidden;
+}
+.hydro-splash-drop .lq {
+  animation: splash-bob 4s ease-in-out infinite;
+}
+@keyframes splash-bob {
+  0%,
+  100% {
+    transform: translateY(35%);
+  }
+  50% {
+    transform: translateY(41%);
+  }
+}
+.hydro-splash-wm {
+  position: absolute;
+  left: 50%;
+  top: 64.81%;
+  width: calc(249px * var(--s));
+  transform: translateX(-50%);
+}
+.hydro-splash-status {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 71.3%;
+  text-align: center;
+  color: #9ba6b5;
+  font-size: calc(19px * var(--s));
+  font-weight: 500;
+  letter-spacing: 0.2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.hydro-splash-fail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 70.4%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(10px * var(--s));
+}
+.hydro-splash-fail .hydro-splash-status {
+  position: static;
+}
+.hydro-splash-detail {
+  color: #7a8596;
+  font-size: calc(13px * var(--s));
+}
+.hydro-splash-retry {
+  margin-top: calc(6px * var(--s));
+  height: calc(40px * var(--s));
+  padding: 0 calc(22px * var(--s));
+  border-radius: calc(11px * var(--s));
+  background: linear-gradient(180deg, #2e8bff, #1f6fe0);
+  border: 1px solid #4c9bff;
+  color: #fff;
+  font-size: calc(15px * var(--s));
+  font-weight: 600;
+}
+.hydro-splash-ver {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 94.63%;
+  text-align: center;
+  color: #5c6776;
+  font-size: calc(12px * var(--s));
+  font-weight: 500;
+  letter-spacing: 0.3px;
+}
+
+.app-under-splash {
+  opacity: 0;
+  pointer-events: none;
+}
+.app-splash-fade .hydro-splash {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hl .arc,
+  .hydro-splash-ring .arc {
+    animation: none;
+  }
+  .hl .lq,
+  .hydro-splash-drop .lq {
+    animation: none;
+    transform: translateY(50%);
+  }
+  .sk::after {
+    animation: none;
+    display: none;
+  }
+  .hl-label .dots i,
+  .hydro-splash-status .dots i {
+    animation: none;
+    opacity: 0.6;
+  }
+  .hydro-splash-halo {
+    animation: none;
+    opacity: 0.65;
+  }
+  .lb-ready,
+  .hydro-splash {
+    animation: none;
+    transition: none;
+  }
+}

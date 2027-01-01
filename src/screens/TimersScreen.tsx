@@ -28,6 +28,7 @@ import {
 import { applyOptimisticActuatorOverride, replaceActuator } from "../utils/actuatorOverride";
 import { findActuatorByKind } from "../utils/actuators";
 import { CommandErrorRow } from "../components/CommandErrorRow";
+import { BusyButton } from "../components/loaders/BusyButton";
 import { FriendlyError } from "../utils/friendlyError";
 import {
   presetToRules,
@@ -1357,7 +1358,7 @@ export const TimersScreen: React.FC = () => {
                 </button>
                 <span className="sp" />
                 <button type="button" className="tm3-btn ghost sm" onClick={() => { if (selectedRule) { setDraft(cloneRule(selectedRule)); setDirty(false); } }}>Revert</button>
-                <button type="button" className="tm3-btn pri" disabled={saving || isDisconnected} onClick={() => void handleSave()}>Save</button>
+                <BusyButton type="button" className="tm3-btn pri" disabled={saving || isDisconnected} busy={saving} busyLabel="Saving…" onClick={() => void handleSave()}>Save</BusyButton>
               </div>
             )}
           </aside>
@@ -1472,7 +1473,7 @@ export const TimersScreen: React.FC = () => {
           <div className="acts">
             <button type="button" className="tm3-btn ghost sm" onClick={() => { setPopover(null); setDraft(null); setDirty(false); }}>Cancel</button>
             <button type="button" className="tm3-btn sec sm" onClick={() => { setPopover(null); setDrawer("inspector"); setInspectorTab("rule"); }}>More…</button>
-            <button type="button" className="tm3-btn pri sm" disabled={detectLiveOverlap(draft, timerRules).hasOverlap} onClick={() => void handleSave()}>Save</button>
+            <BusyButton type="button" className="tm3-btn pri sm" disabled={detectLiveOverlap(draft, timerRules).hasOverlap} busy={saving} busyLabel="Saving…" onClick={() => void handleSave()}>Save</BusyButton>
           </div>
         </div>
       )}
