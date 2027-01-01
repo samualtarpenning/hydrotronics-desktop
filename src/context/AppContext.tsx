@@ -120,6 +120,8 @@ export interface AppContextValue {
   setSelectedStillId: (id: string | null) => void;
   config: DesktopConfig;
   configReady: boolean;
+  startupHydrated: boolean;
+  liveAttemptSettled: boolean;
   api: HydrotronicsApiClient;
   signalRState: SignalRState;
   liveState: SignalRState;
@@ -338,6 +340,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     hasApiKey: false,
   });
   const [configReady, setConfigReady] = useState(demoMode);
+  const [startupHydrated, setStartupHydrated] = useState(demoMode);
+  const [liveAttemptSettled, setLiveAttemptSettled] = useState(demoMode);
   const [desktopAppVersion, setDesktopAppVersion] = useState(APP_VERSION);
 
   const [signalRState, setSignalRState] = useState<SignalRState>(
@@ -1054,6 +1058,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (calRes.status === "fulfilled") setCalibrations(calRes.value);
       } catch {
         // Live state reflects connectivity
+      } finally {
+        if (!cancelled) setStartupHydrated(true);
       }
     };
 
@@ -1162,7 +1168,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     hubRef.current = hub;
-    void hub.start();
+    void hub.start().finally(() => {
+      if (!cancelled) setLiveAttemptSettled(true);
+    });
 
     return () => {
       cancelled = true;
@@ -1269,6 +1277,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSelectedStillId,
     config,
     configReady,
+    startupHydrated,
+    liveAttemptSettled,
     api,
     signalRState,
     liveState: signalRState,

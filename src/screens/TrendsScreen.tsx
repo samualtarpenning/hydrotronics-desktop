@@ -32,6 +32,9 @@ import {
 } from "../utils/trends";
 import { isPhFault } from "../utils/homeMetrics";
 import { isLightsKind, relayDisplayName } from "../utils/actuators";
+import { LoadingBoundary } from "../components/loaders/LoadingBoundary";
+import { TrendsSkeleton } from "../components/loaders/Skeleton";
+import { BusyButton } from "../components/loaders/BusyButton";
 import { groupRepeatedAlerts } from "../utils/trendAlarms";
 import { fetchTrendsHistory, trendsLoadError } from "../utils/trendsLoad";
 import { DEMO_LIVE7D_HISTORY, DEMO_LIVE7D_RUNS } from "../utils/demoData";
@@ -62,10 +65,14 @@ export const TrendsScreen: React.FC = () => {
   const [prevHistory, setPrevHistory] = useState<Partial<Record<TrendMetricId, HistoryPointDto[]>>>({});
   const [runs, setRuns] = useState<Record<string, ActuatorRunDto[]>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(!demoMode);
+  const [exporting, setExporting] = useState(false);
+  const [exported, setExported] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
   const clockRef = useRef(serverClock);
   clockRef.current = serverClock;
   const actuatorKey = actuators.map((act) => act.id).join(",");
+  const firstLoad = useRef(true);
 
   const timeWindow = useMemo(() => {
     const from = customFrom ? parseDateTimeLocalInput(customFrom, serverTimeZone) : null;
@@ -135,6 +142,7 @@ export const TrendsScreen: React.FC = () => {
             : demoTrendRuns(serverClock, spanHours)
       );
       if (shot === "perf") setRange("30d");
+      setLoading(false);
       return;
     }
 
@@ -148,19 +156,29 @@ export const TrendsScreen: React.FC = () => {
       const customFromDate = customFrom ? parseDateTimeLocalInput(customFrom, serverTimeZone) : null;
       const customToDate = customTo ? parseDateTimeLocalInput(customTo, serverTimeZone) : null;
       const win = rangeWindow(range, clockRef.current, customFromDate, customToDate);
-      const result = await fetchTrendsHistory(api, {
-        from: win.from,
-        to: win.to,
-        hours: win.hours,
-        bucket,
-        compare,
-        actuatorIds,
-      });
-      if (cancelled || gen !== generation) return;
-      setHistory((prev) => ({ ...prev, ...result.history }));
-      setPrevHistory((prev) => ({ ...prev, ...result.prevHistory }));
-      setRuns((prev) => ({ ...prev, ...result.runs }));
-      setLoadError(trendsLoadError(result.failures));
+      try {
+        const result = await fetchTrendsHistory(api, {
+          from: win.from,
+          to: win.to,
+          hours: win.hours,
+          bucket,
+          compare,
+          actuatorIds,
+        });
+        if (cancelled || gen !== generation) return;
+        setHistory((prev) => ({ ...prev, ...result.history }));
+        setPrevHistory((prev) => ({ ...prev, ...result.prevHistory }));
+        setRuns((prev) => ({ ...prev, ...result.runs }));
+        setLoadError(trendsLoadError(result.failures));
+      } catch {
+        if (cancelled || gen !== generation) return;
+        setLoadError("History is not available right now.");
+      } finally {
+        if (!cancelled && gen === generation && firstLoad.current) {
+          firstLoad.current = false;
+          setLoading(false);
+        }
+      }
     };
 
     void load();
@@ -236,18 +254,34 @@ export const TrendsScreen: React.FC = () => {
   };
 
   const exportCsv = () => {
-    const columns = (["humidity", "airTemp", "vpd", "ph", "airQuality"] as TrendMetricId[])
-      .filter((id) => selected.includes(id) || id === "ph")
-      .map((id) => ({
-        label: TREND_METRICS[id].label,
-        unit: TREND_METRICS[id].unit,
-        series: seriesFromHistory(history[id] ?? [], TREND_METRICS[id].temperature),
-      }));
-    downloadCsv(`hydrotronics-trends-${range}.csv`, buildTrendsCsv(columns, serverTimeZone));
+    if (exporting) return;
+    setExporting(true);
+    setExported(false);
+    window.setTimeout(() => {
+      const columns = (["humidity", "airTemp", "vpd", "ph", "airQuality"] as TrendMetricId[])
+        .filter((id) => selected.includes(id) || id === "ph")
+        .map((id) => ({
+          label: TREND_METRICS[id].label,
+          unit: TREND_METRICS[id].unit,
+          series: seriesFromHistory(history[id] ?? [], TREND_METRICS[id].temperature),
+        }));
+      downloadCsv(`hydrotronics-trends-${range}.csv`, buildTrendsCsv(columns, serverTimeZone));
+      setExporting(false);
+      setExported(true);
+      window.setTimeout(() => setExported(false), 1500);
+    }, 350);
   };
 
   const compareLabel =
     range === "1h" ? "Compare previous 1 h" : range === "7d" ? "Compare previous 7 d" : range === "30d" ? "Compare previous 30 d" : range === "custom" ? "Compare previous period" : "Compare previous 24 h";
+
+  if (loading) {
+    return (
+      <LoadingBoundary state="loading" skeleton={<TrendsSkeleton />} label="Loading trends…" overlay={false}>
+        {null}
+      </LoadingBoundary>
+    );
+  }
 
   return (
     <div className="trends-page">
@@ -292,9 +326,17 @@ export const TrendsScreen: React.FC = () => {
         <button type="button" className={`trends-btn${compare ? " on" : ""}`} onClick={() => setCompare((v) => !v)}>
           {compareLabel}
         </button>
-        <button type="button" className="trends-btn" onClick={exportCsv}>
+        <BusyButton
+          type="button"
+          className="trends-btn"
+          busy={exporting}
+          busyLabel="Exporting CSV…"
+          saved={exported}
+          savedLabel="Exported"
+          onClick={exportCsv}
+        >
           Export CSV
-        </button>
+        </BusyButton>
       </div>
 
       {range === "custom" && (

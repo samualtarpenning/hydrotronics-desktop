@@ -24,6 +24,8 @@ import {
   sparkValues,
 } from "../utils/homeMetrics";
 import { DEMO_HISTORY, DEMO_REFRESH_HISTORY } from "../utils/demoData";
+import { LoadingBoundary } from "../components/loaders/LoadingBoundary";
+import { HomeSkeleton } from "../components/loaders/Skeleton";
 import { toIsoDate } from "../utils/format";
 
 function findMetric(metrics: DashboardMetricDto[], name: string): DashboardMetricDto | undefined {
@@ -57,6 +59,7 @@ export const HomeScreen: React.FC = () => {
 
   const [history, setHistory] = useState<Record<string, HistoryPointDto[]>>({});
   const [history14, setHistory14] = useState<Record<string, HistoryPointDto[]>>({});
+  const [historyLoaded, setHistoryLoaded] = useState(demoMode);
 
   useEffect(() => {
     if (demoMode) {
@@ -97,6 +100,9 @@ export const HomeScreen: React.FC = () => {
       }
       setHistory(next24);
       setHistory14(next14);
+      setHistoryLoaded(true);
+    }).catch(() => {
+      if (!cancelled) setHistoryLoaded(true);
     });
     return () => {
       cancelled = true;
@@ -258,6 +264,14 @@ export const HomeScreen: React.FC = () => {
   };
 
   const relayCards = sortActuatorsByRelayIndex(actuators);
+
+  if (!demoMode && !historyLoaded) {
+    return (
+      <LoadingBoundary state="loading" skeleton={<HomeSkeleton />} label="Loading sensors…" overlay={false}>
+        {null}
+      </LoadingBoundary>
+    );
+  }
 
   return (
     <div className="home-page">

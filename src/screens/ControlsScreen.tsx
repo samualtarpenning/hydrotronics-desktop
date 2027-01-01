@@ -7,7 +7,10 @@ import { FriendlyError, toFriendlyError } from "../utils/friendlyError";
 import { CommandErrorRow } from "../components/CommandErrorRow";
 import { disabledControlTooltip } from "../utils/connectionStatus";
 import { DEMO_NOW_CONTROLS } from "../utils/demoData";
-import { PendingChip, RelayBusyGlyph, RelayProgressLine } from "../components/RelayPending";
+import { RelayBusyGlyph, RelayProgressLine } from "../components/RelayPending";
+import { LoadingBoundary } from "../components/loaders/LoadingBoundary";
+import { ControlsSkeleton } from "../components/loaders/Skeleton";
+import { HydroSpinner } from "../components/loaders/HydroSpinner";
 import {
   RELAY_PENDING_REASON,
   commandFor,
@@ -15,7 +18,6 @@ import {
   isManualMode,
   isPendingCommand,
   pendingButtonLabel,
-  pendingChipLabel,
   pendingStatusRow,
   requestFromAction,
   type PendingAction,
@@ -48,6 +50,7 @@ export const ControlsScreen: React.FC = () => {
     relayAnnouncement,
     nowMs,
     relayUpdating,
+    startupHydrated,
   } = useApp();
   const disabled = controlsPaused || relayUpdating;
   const tooltip = relayUpdating
@@ -158,6 +161,14 @@ export const ControlsScreen: React.FC = () => {
     return () => window.clearTimeout(id);
   }, [relayCommands, dismissRelayError, demoRelayShot]);
 
+  if (!demoMode && !startupHydrated) {
+    return (
+      <LoadingBoundary state="loading" skeleton={<ControlsSkeleton />} label="Loading controls…" overlay={false}>
+        {null}
+      </LoadingBoundary>
+    );
+  }
+
   return (
     <>
     <div className="sr-only" aria-live="polite">
@@ -255,7 +266,10 @@ export const ControlsScreen: React.FC = () => {
                   {isManual ? "MANUAL" : "AUTO"}
                 </span>
                 {pending ? (
-                  <PendingChip label={pendingChipLabel(pending, act)} />
+                  <span className="relay-switching">
+                    <HydroSpinner size={22} />
+                    Switching…
+                  </span>
                 ) : (
                   <span
                     className={`badge ${

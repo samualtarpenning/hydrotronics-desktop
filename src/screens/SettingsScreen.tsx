@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useApp } from "../context/AppContext";
 import { toFriendlyError } from "../utils/friendlyError";
+import { BusyButton } from "../components/loaders/BusyButton";
 
 type SettingsTab =
   | "general"
@@ -30,6 +31,8 @@ export const SettingsScreen: React.FC = () => {
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [ntpEnabled, setNtpEnabled] = useState<boolean>(systemTime?.ntpEnabled ?? true);
   const [timezone, setTimezone] = useState<string>(systemTime?.timezone ?? "America/Chicago");
   const [manualUtc, setManualUtc] = useState<string>(systemTime?.utcNow ?? "");
@@ -37,14 +40,20 @@ export const SettingsScreen: React.FC = () => {
   const saveSection = async (section: string) => {
     setSavedNotice(null);
     setSaveError(null);
+    setSaving(true);
+    setSaved(false);
     const payload = settings[section] ?? {};
     try {
       if (!demoMode) {
         await api.updateSettingsSection(section, payload);
       }
       setSavedNotice(`Saved ${section} settings`);
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 1500);
     } catch (error) {
       setSaveError(toFriendlyError(error).message);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -161,14 +170,18 @@ export const SettingsScreen: React.FC = () => {
             )}
 
             <div style={{ marginTop: 8 }}>
-              <button
+              <BusyButton
                 type="button"
                 className="primary"
                 style={{ height: 40, padding: "0 20px", fontSize: 14 }}
+                busy={saving}
+                busyLabel="Saving…"
+                saved={saved}
+                savedLabel="Saved"
                 onClick={() => void saveSection(activeTab)}
               >
                 Save {TABS.find((t) => t.id === activeTab)?.label}
-              </button>
+              </BusyButton>
             </div>
           </div>
         )}

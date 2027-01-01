@@ -1,12 +1,7 @@
 import React from "react";
+import { HydroSpinner } from "./loaders/HydroSpinner";
 
-export const RelaySpinner: React.FC<{ size: number }> = ({ size }) => (
-  <span
-    className="relay-spin"
-    style={{ width: size, height: size, borderWidth: size <= 11 ? 1.8 : 2 }}
-    aria-hidden="true"
-  />
-);
+export const RelaySpinner: React.FC<{ size: number }> = ({ size }) => <HydroSpinner size={size} />;
 
 export const RelayHourglass: React.FC<{ size: number }> = ({ size }) => (
   <span className="relay-hourglass" style={{ width: size, height: size }} aria-hidden="true">
@@ -21,10 +16,10 @@ export const RelayHourglass: React.FC<{ size: number }> = ({ size }) => (
 export const RelayBusyGlyph: React.FC<{ size: number }> = ({ size }) => (
   <>
     <span className="relay-busy-motion">
-      <RelaySpinner size={size} />
+      <HydroSpinner size={Math.max(size, 16)} />
     </span>
     <span className="relay-busy-reduced">
-      <RelayHourglass size={size} />
+      <HydroSpinner size={Math.max(size, 16)} />
     </span>
   </>
 );

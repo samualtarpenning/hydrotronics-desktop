@@ -62,6 +62,8 @@ import {
   timeSourceLabel,
 } from "../utils/systemFormat";
 import { ActuatorDto, SystemDeviceDto } from "../types/api";
+import { LoadingBoundary } from "../components/loaders/LoadingBoundary";
+import { SystemSkeleton } from "../components/loaders/Skeleton";
 
 function HealthBadge({ pill }: { pill: HealthPill | null }) {
   if (!pill) return null;
@@ -184,6 +186,8 @@ export const SystemScreen: React.FC = () => {
     setFocusUpdateTarget,
     universalServerVersion,
     desktopAppVersion,
+    demoMode,
+    startupHydrated,
   } = useApp();
 
   const openUpdates = (target: string) => {
@@ -273,6 +277,14 @@ export const SystemScreen: React.FC = () => {
     mem == null ? "empty" : memPill?.tone === "critical" ? "critical" : memPill?.tone === "warn" ? "warn" : "ok";
   const diskBarFill =
     disk == null ? "empty" : diskPill?.tone === "critical" ? "critical" : diskPill?.tone === "warn" ? "warn" : "ok";
+
+  if (!demoMode && !startupHydrated) {
+    return (
+      <LoadingBoundary state="loading" skeleton={<SystemSkeleton />} label="Loading system…" overlay={false}>
+        {null}
+      </LoadingBoundary>
+    );
+  }
 
   return (
     <div className="system-page">

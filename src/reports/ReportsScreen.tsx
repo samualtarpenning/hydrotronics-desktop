@@ -16,6 +16,9 @@ import { loadCapabilities } from "../api/reportSources";
 import { ReportChart } from "./ReportChart";
 import { ReportForms } from "./ReportForms";
 import { ReportTable } from "./ReportTable";
+import { LoadingBoundary } from "../components/loaders/LoadingBoundary";
+import { ReportsLibrarySkeleton, ReportViewerSkeleton } from "../components/loaders/Skeleton";
+import { BusyButton } from "../components/loaders/BusyButton";
 import { REPORT_LOAD_TIMEOUT_MS, withTimeout } from "./loadTimeout";
 import { emptyBundle, loadLiveBundle } from "./reportsClient";
 import { buildRange, canShiftForward, clampRangeToNow, previousRange, resolveReportTimeZone, shiftAnchor } from "./time";
@@ -63,6 +66,8 @@ export const ReportsScreen: React.FC = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(!demoMode);
   const [showSchedule, setShowSchedule] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exported, setExported] = useState(false);
 
   const range = useMemo(() => {
     const built = buildRange(mode, anchorUtc, timezone, customFrom || undefined, customTo || undefined);
@@ -221,6 +226,11 @@ export const ReportsScreen: React.FC = () => {
             <p>Scheduled delivery needs backend work. No report jobs can be saved until the API supports them.</p>
           </section>
         )}
+        {loading ? (
+          <LoadingBoundary state="loading" skeleton={<ReportsLibrarySkeleton />} label="Loading reports…" overlay={false}>
+            {null}
+          </LoadingBoundary>
+        ) : (
         <div className="rpt-lib">
           {(["left", "right"] as const).map((column) => (
             <div key={column} className="rpt-col">
@@ -262,6 +272,7 @@ export const ReportsScreen: React.FC = () => {
             </div>
           ))}
         </div>
+        )}
       </div>
     );
   }
@@ -324,8 +335,7 @@ export const ReportsScreen: React.FC = () => {
         </div>
       </div>
 
-      {loading && <div className="rpt-status">Loading live report data…</div>}
-      {loadError && (
+      {loadError && !loading && (
         <div className="rpt-status bad">
           {loadError}{" "}
           <button type="button" className="rpt-retry" onClick={() => setRetryToken((value) => value + 1)}>
@@ -334,7 +344,17 @@ export const ReportsScreen: React.FC = () => {
         </div>
       )}
 
-      {view && (
+      {loading && (
+        <LoadingBoundary
+          state="loading"
+          skeleton={<ReportViewerSkeleton />}
+          label="Loading report…"
+        >
+          {null}
+        </LoadingBoundary>
+      )}
+
+      {!loading && view && (
         <div className="rpt-vmain">
           <div className="rpt-vleft">
             {needsData && view.empty ? (
@@ -537,18 +557,29 @@ export const ReportsScreen: React.FC = () => {
                 <button type="button" disabled title={needsData ? "There's no data yet" : "PDF export needs backend work"}>
                   Export PDF
                 </button>
-                <button
+                <BusyButton
                   type="button"
                   disabled={needsData}
+                  busy={exporting}
+                  busyLabel="Exporting CSV…"
+                  saved={exported}
+                  savedLabel="Exported"
                   title={needsData ? "There's no data yet" : "Export CSV from the values on this report"}
                   onClick={() => {
-                    if (!view || needsData) return;
-                    downloadCsv(`${entry.id}-${entry.title.replace(/\s+/g, "-").toLowerCase()}.csv`, toCsv(view.csvHeaders, view.csvRows));
-                    showToast("CSV exported from the values on this report.");
+                    if (!view || needsData || exporting) return;
+                    setExporting(true);
+                    setExported(false);
+                    window.setTimeout(() => {
+                      downloadCsv(`${entry.id}-${entry.title.replace(/\s+/g, "-").toLowerCase()}.csv`, toCsv(view.csvHeaders, view.csvRows));
+                      showToast("CSV exported from the values on this report.");
+                      setExporting(false);
+                      setExported(true);
+                      window.setTimeout(() => setExported(false), 1500);
+                    }, 350);
                   }}
                 >
                   Export CSV
-                </button>
+                </BusyButton>
               </div>
               <p className="note">
                 {needsData

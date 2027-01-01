@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, session } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, screen, session } from "electron";
 import * as fs from "fs";
 import * as path from "path";
 import { ApiProxyHandle, startApiProxy } from "./apiProxy";
@@ -91,16 +91,76 @@ function registerAuthHeaderInterceptor(): void {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let splashWindow: BrowserWindow | null = null;
+let splashPainted = false;
 
-function createWindow(): void {
-  mainWindow = new BrowserWindow({
-    width: 1366,
-    height: 768,
-    minWidth: 1280,
-    minHeight: 720,
-    backgroundColor: "#0A0D12",
+function windowSize(): { width: number; height: number } {
+  return { width: 1366, height: 768 };
+}
+
+function splashUrl(): string {
+  const version = encodeURIComponent(app.getVersion());
+  const devUrl = process.env.ELECTRON_START_URL;
+  if (devUrl) {
+    return `${devUrl.replace(/\/$/, "")}/splash.html?v=${version}`;
+  }
+  return `file://${path.join(__dirname, "../dist/splash.html")}?v=${version}`;
+}
+
+function createSplashWindow(): void {
+  const { width, height } = windowSize();
+  const display = screen.getPrimaryDisplay().workArea;
+  splashWindow = new BrowserWindow({
+    width,
+    height,
+    x: Math.round(display.x + (display.width - width) / 2),
+    y: Math.round(display.y + (display.height - height) / 2),
+    frame: false,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    show: true,
+    backgroundColor: "#07090D",
     title: "Hydrotronics",
     autoHideMenuBar: true,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  void splashWindow.loadURL(splashUrl());
+  splashWindow.on("closed", () => {
+    splashWindow = null;
+  });
+}
+
+function revealMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!mainWindow.isVisible()) mainWindow.show();
+  if (splashWindow && !splashWindow.isDestroyed()) {
+    splashWindow.close();
+  }
+}
+
+function createWindow(): void {
+  splashPainted = false;
+  createSplashWindow();
+  const { width, height } = windowSize();
+  const display = screen.getPrimaryDisplay().workArea;
+  mainWindow = new BrowserWindow({
+    width,
+    height,
+    x: Math.round(display.x + (display.width - width) / 2),
+    y: Math.round(display.y + (display.height - height) / 2),
+    minWidth: 1280,
+    minHeight: 720,
+    backgroundColor: "#07090D",
+    title: "Hydrotronics",
+    autoHideMenuBar: true,
+    show: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -116,8 +176,13 @@ function createWindow(): void {
     mainWindow.loadFile(path.join(__dirname, "../dist/index.html"));
   }
 
+  mainWindow.once("ready-to-show", () => {
+    if (splashPainted) revealMainWindow();
+  });
+
   mainWindow.on("closed", () => {
     mainWindow = null;
+    if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
   });
 }
 
@@ -134,6 +199,10 @@ async function stopApiProxy(): Promise<void> {
 
 ipcMain.handle("hydrotronics:get-config", () => getRendererConfig());
 ipcMain.handle("hydrotronics:get-app-version", () => app.getVersion());
+ipcMain.on("hydrotronics:splash-painted", () => {
+  splashPainted = true;
+  revealMainWindow();
+});
 ipcMain.handle("hydrotronics:desktop-update-status", () => getDesktopUpdateStatus());
 ipcMain.handle("hydrotronics:desktop-update-check", () => checkDesktopUpdate());
 ipcMain.handle("hydrotronics:desktop-update-download", () => downloadDesktopUpdate());
