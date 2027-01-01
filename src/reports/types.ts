@@ -337,7 +337,7 @@ export interface ReportChartModel {
   bands?: ChartBand[];
   markers?: ChartMarker[];
   nightRanges?: Array<{ fromIndex: number; toIndex: number }>;
-  heat?: { rows: string[]; cols: string[]; cells: HeatCell[]; min: number; max: number };
+  heat?: { rows: string[]; cols: string[]; cells: HeatCell[]; min: number; max: number; scale?: "value" | "range" };
   lanes?: TimelineLane[];
   scatter?: Array<{ x: number; y: number }>;
   legend: Array<{ label: string; color: string; kind: "line" | "band" | "marker" }>;

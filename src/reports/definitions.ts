@@ -7,6 +7,7 @@ import {
   cycleCount,
   dewPointC,
   expectedHourCount,
+  hourlyCoveragePct,
   maxOf,
   mean,
   median,
@@ -488,8 +489,12 @@ function buildR03(bundle: ReportBundle, range: ReportRange): ReportViewModel {
       title: "Time in range by parameter and day",
       labels: days,
       series: [],
-      legend: [{ label: "Percent in range", color: "#30D158", kind: "band" }],
-      heat: { rows: params.map((param) => param.label), cols: days.map((day) => day.slice(5)), cells, min: 0, max: 100 },
+      legend: [
+        { label: "100% in range", color: "#30D158", kind: "band" },
+        { label: "Low", color: "#FF453A", kind: "band" },
+        { label: "No samples", color: "#243040", kind: "band" },
+      ],
+      heat: { rows: params.map((param) => param.label), cols: days.map((day) => day.slice(5)), cells, min: 0, max: 100, scale: "range" },
     },
     table: {
       title: "Scorecard",
@@ -538,8 +543,7 @@ function buildR04(bundle: ReportBundle, range: ReportRange): ReportViewModel {
     })
   );
   const vals = cells.map((item) => item.value).filter((value): value is number => value !== null);
-  const coveredHours = cells.filter((item) => item.value !== null).length;
-  const expectedHours = Math.max(1, Math.round(hoursBetween(range.fromUtc, range.toUtc)));
+  const coverage = hourlyCoveragePct(points, range.fromUtc, range.toUtc, bundle.nowUtc);
   if (vals.length === 0) {
     return {
       id: "R04",
@@ -572,7 +576,7 @@ function buildR04(bundle: ReportBundle, range: ReportRange): ReportViewModel {
       kpi("Min", vals.length ? `${Math.min(...vals).toFixed(1)} °F` : "—", "Hourly means"),
       kpi("Max", vals.length ? `${Math.max(...vals).toFixed(1)} °F` : "—", "Hourly means"),
       kpi("Days", String(days.length), range.label),
-      kpi("Coverage", formatPct((coveredHours / expectedHours) * 100), "Temperature hours"),
+      kpi("Coverage", formatPct(coverage), "Temperature hours"),
     ],
     chart: {
       kind: "heatmap",

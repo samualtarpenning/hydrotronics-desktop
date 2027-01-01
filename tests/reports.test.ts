@@ -215,6 +215,39 @@ describe("report viewer models", () => {
     expect(view.kpis[0].value).not.toBe("—");
   });
 
+  it("caps R04 coverage at 100 when the current hour is still in progress", () => {
+    const now = "2027-01-01T00:16:00.000Z";
+    const range = {
+      mode: "week" as const,
+      fromUtc: "2026-12-25T06:00:00.000Z",
+      toUtc: now,
+      label: "Dec 25, 2026 – Dec 31, 2026 · week",
+    };
+    const points = [];
+    for (let t = Date.parse(range.fromUtc); t <= Date.parse("2027-01-01T00:00:00.000Z"); t += 3_600_000) {
+      const timestampUtc = new Date(t).toISOString();
+      points.push({ timestampUtc, value: 22.2, min: 22.2, max: 22.2, average: 22.2, sampleCount: 12 });
+      points.push({ timestampUtc, value: 22.4, min: 22.4, max: 22.4, average: 22.4, sampleCount: 4 });
+    }
+    const live = {
+      ...emptyBundle(now, "America/Chicago"),
+      history: {
+        temperature: {
+          metric: "temperature",
+          bucket: "hour",
+          sensorInstalled: true,
+          points,
+          timeInTargetHours: null,
+          totalHours: null,
+        },
+      },
+    };
+    const view = buildReportView("R04", live, range, filters);
+    const coverage = view.kpis.find((item) => item.label === "Coverage");
+    expect(coverage?.value).toBe("100 %");
+    expect(Number.parseFloat(coverage?.value ?? "")).toBeLessThanOrEqual(100);
+  });
+
   it("shows the R04 empty state only when the range has no temperature readings", () => {
     const empty = buildReportView("R04", emptyBundle("2026-12-30T22:05:00.000Z"), week, filters);
     expect(empty.empty?.heading).toMatch(/No temperature history/);

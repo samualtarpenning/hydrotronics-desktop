@@ -1,5 +1,5 @@
 import { ActuatorRun, HistorySample, HistorySeries, PhaseFilter, SetpointBand } from "./types";
-import { hoursBetween, zonedDateKey, zonedParts } from "./time";
+import { zonedDateKey, zonedParts } from "./time";
 
 export function sampleValue(point: HistorySample): number | null {
   if (point.average !== null && point.average !== undefined) return point.average;
@@ -32,8 +32,46 @@ export function inRange(value: number, low: number | null, high: number | null):
 
 export function coveragePct(series: HistorySeries | undefined, expectedHours: number): number | null {
   if (!series || expectedHours <= 0) return null;
-  const present = series.points.filter((point) => sampleValue(point) !== null).length;
+  const present = distinctHourBuckets(series.points).size;
   return Math.max(0, Math.min(100, (present / expectedHours) * 100));
+}
+
+/** Distinct UTC hour starts that contain at least one reading. */
+export function distinctHourBuckets(points: Array<{ timestampUtc: string; value?: number | null; average?: number | null }>): Set<number> {
+  const buckets = new Set<number>();
+  for (const point of points) {
+    const value = point.average ?? point.value;
+    if (value === null || value === undefined) continue;
+    const ms = Date.parse(point.timestampUtc);
+    if (Number.isNaN(ms)) continue;
+    buckets.add(Math.floor(ms / 3_600_000));
+  }
+  return buckets;
+}
+
+/**
+ * Hourly coverage up to now. Expected hours are the distinct hour buckets that
+ * overlap [from, min(to, now)). Covered hours are distinct buckets with data.
+ * The result is capped at 100.
+ */
+export function hourlyCoveragePct(
+  points: Array<{ timestampUtc: string; value?: number | null; average?: number | null }>,
+  fromUtc: string,
+  toUtc: string,
+  nowUtc: string
+): number | null {
+  const start = Date.parse(fromUtc);
+  const end = Math.min(Date.parse(toUtc), Date.parse(nowUtc));
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+  const first = Math.floor(start / 3_600_000);
+  const last = Math.floor((end - 1) / 3_600_000);
+  const expected = last - first + 1;
+  if (expected <= 0) return null;
+  let covered = 0;
+  for (const bucket of distinctHourBuckets(points)) {
+    if (bucket >= first && bucket <= last) covered += 1;
+  }
+  return Math.max(0, Math.min(100, (covered / expected) * 100));
 }
 
 export function lightsOnAt(runs: ActuatorRun[], isoUtc: string): boolean | null {
@@ -246,8 +284,13 @@ export function overlapHours(aFrom: string, aTo: string, bFrom: string, bTo: str
   return Math.max(0, (end - start) / 3_600_000);
 }
 
-export function expectedHourCount(fromUtc: string, toUtc: string): number {
-  return Math.max(1, Math.round(hoursBetween(fromUtc, toUtc)));
+export function expectedHourCount(fromUtc: string, toUtc: string, nowUtc = toUtc): number {
+  const start = Date.parse(fromUtc);
+  const end = Math.min(Date.parse(toUtc), Date.parse(nowUtc));
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 1;
+  const first = Math.floor(start / 3_600_000);
+  const last = Math.floor((end - 1) / 3_600_000);
+  return Math.max(1, last - first + 1);
 }
 
 export function rollingMedian(values: number[], window: number): Array<number | null> {
