@@ -376,11 +376,9 @@ export function resolveUniversalServerVersion(opts: {
   return null;
 }
 
-export function displayCurrentUpdateVersion(
-  universal: string | null | undefined,
-  fallback?: string | null
-): string {
-  const chosen = nonemptyVersion(universal) ?? nonemptyVersion(fallback);
-  if (!chosen) return "—";
+/** Current version for one Updates row. Never substitutes another component's version. */
+export function displayCurrentUpdateVersion(version?: string | null): string {
+  const chosen = nonemptyVersion(version);
+  if (!chosen) return "Installed version unknown";
   return formatUpdateVersion(chosen);
 }
